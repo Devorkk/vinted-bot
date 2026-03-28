@@ -2,7 +2,18 @@ const axios = require('axios');
 const mongoose = require('mongoose');
 const TelegramBot = require('node-telegram-bot-api');
 require('dotenv').config();
+const http = require('http');
+const port = process.env.PORT || 3000;
 
+const server = http.createServer((req, res) => {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/plain');
+  res.end('Bot de Adidas funcionando');
+});
+
+server.listen(port, () => {
+  console.log(`Render: Puerto ${port} abierto`);
+});
 // Configuración
 const bot = new TelegramBot(process.env.TELEGRAM_TOKEN);
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
