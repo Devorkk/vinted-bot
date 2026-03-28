@@ -1,124 +1,511 @@
+/**
+ * ╔══════════════════════════════════════════════════════════════╗
+ * ║           VINTED SNEAKER SPY — BOT PROFESIONAL              ║
+ * ║     Multi-país · Multi-marca · Inteligencia Estacional      ║
+ * ╚══════════════════════════════════════════════════════════════╝
+ */
+
+require('dotenv').config();
 const axios = require('axios');
 const mongoose = require('mongoose');
 const TelegramBot = require('node-telegram-bot-api');
 const http = require('http');
+const { BRANDS, COUNTRIES, getActiveBrands, PRICE_FILTERS } = require('./config');
 
-// --- PARCHE PARA RENDER ---
+// ─── SERVIDOR HTTP (para Render / Railway) ────────────────────────────────────
 const port = process.env.PORT || 3000;
 http.createServer((req, res) => {
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Bot Adidas Espía Online\n');
-}).listen(port);
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ status: 'online', uptime: process.uptime() }));
+}).listen(port, () => console.log(`[HTTP] Servidor activo en puerto ${port}`));
 
-// --- CONFIGURACIÓN ---
-const bot = new TelegramBot(process.env.TELEGRAM_TOKEN);
+// ─── TELEGRAM ─────────────────────────────────────────────────────────────────
+const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { polling: true });
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 
-// Conexión a MongoDB
-mongoose.connect(process.env.MONGO_URI)
-  .then(() => sendLog("✅ Conexión establecida con MongoDB Atlas."))
-  .catch(err => sendLog("❌ Error de conexión DB: " + err.message));
-
-// Esquema de Datos
+// ─── MONGODB ──────────────────────────────────────────────────────────────────
 const ItemSchema = new mongoose.Schema({
-    vintedId: String,
-    title: String,
-    price: String,
-    favs: Number,
-    url: String,
-    createdAt: { type: Date, default: Date.now },
-    isSold: { type: Boolean, default: false }
+  vintedId:    { type: String, required: true, unique: true },
+  country:     String,
+  brand:       String,
+  title:       String,
+  price:       Number,
+  size:        String,
+  favs:        { type: Number, default: 0 },
+  url:         String,
+  condition:   String,
+  imageUrl:    String,
+  scannedAt:   { type: Date, default: Date.now },
+  soldAt:      Date,
+  isSold:      { type: Boolean, default: false },
+  hoursToSell: Number,
+  score:       Number,     // Score de rentabilidad calculado
+  checkedAt:   Date,       // Última vez que se verificó si sigue activo
+  notified:    { type: Boolean, default: false }
 });
+
+// Índices para queries rápidas
+ItemSchema.index({ brand: 1, isSold: 1 });
+ItemSchema.index({ country: 1, isSold: 1 });
+ItemSchema.index({ hoursToSell: 1 });
+ItemSchema.index({ scannedAt: -1 });
+
 const Item = mongoose.model('Item', ItemSchema);
 
-// Función para enviar mensajes tipo "Log" a Telegram
-async function sendLog(msg) {
-    const time = new Date().toLocaleTimeString('es-ES');
-    console.log(`[${time}] ${msg}`);
+// Schema para estadísticas agregadas diarias
+const DailyStatsSchema = new mongoose.Schema({
+  date:        { type: String, required: true, unique: true }, // "YYYY-MM-DD"
+  totalScanned: { type: Number, default: 0 },
+  totalSold:   { type: Number, default: 0 },
+  byBrand:     { type: Map, of: Number, default: {} },
+  byCountry:   { type: Map, of: Number, default: {} },
+  avgHoursToSell: Number,
+  fastSellers: { type: Number, default: 0 }  // vendidos en < 24h
+});
+const DailyStats = mongoose.model('DailyStats', DailyStatsSchema);
+
+mongoose.connect(process.env.MONGO_URI)
+  .then(() => log("✅ MongoDB Atlas conectado."))
+  .catch(err => log("❌ Error DB: " + err.message));
+
+// ─── UTILIDADES ───────────────────────────────────────────────────────────────
+
+/** Log a consola + Telegram */
+async function log(msg, important = false) {
+  const time = new Date().toLocaleTimeString('es-ES');
+  console.log(`[${time}] ${msg.replace(/<[^>]+>/g, '')}`);
+  try {
+    const prefix = important ? '🔔 ' : '';
+    await bot.sendMessage(CHAT_ID, `<code>[${time}]</code> ${prefix}${msg}`, { parse_mode: 'HTML' });
+  } catch (e) {
+    console.error("Error enviando log:", e.message);
+  }
+}
+
+/** Sleep helper */
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/** Espera aleatoria para evitar detección de bot */
+const randomDelay = (min = 800, max = 2500) => sleep(min + Math.random() * (max - min));
+
+/**
+ * Calcula el score de rentabilidad de un producto.
+ * Fórmula: favoritos * 10 + (24 - hoursToSell) * 5 + bonus por precio
+ */
+function calcScore(favs, hoursToSell, price) {
+  let score = 0;
+  score += favs * 10;
+  if (hoursToSell) score += Math.max(0, (24 - hoursToSell)) * 5;
+  // Precio en rango rentable (20€ - 120€) puntúa más
+  if (price >= 20 && price <= 120) score += 30;
+  if (price >= 30 && price <= 80)  score += 20;
+  return Math.round(score);
+}
+
+/**
+ * Construye headers realistas para la petición a Vinted.
+ * Rota el User-Agent si hay múltiples definidos.
+ */
+function buildHeaders(country) {
+  const agents = (process.env.USER_AGENTS || process.env.USER_AGENT || '').split('|||');
+  const agent = agents[Math.floor(Math.random() * agents.length)].trim();
+  const countryConfig = COUNTRIES[country];
+
+  return {
+    'Cookie':         countryConfig.cookie || process.env.VINTED_COOKIE,
+    'x-csrf-token':   countryConfig.csrf   || process.env.VINTED_CSRF,
+    'User-Agent':     agent,
+    'Accept':         'application/json, text/plain, */*',
+    'Accept-Language': countryConfig.lang,
+    'Referer':        `https://www.${countryConfig.domain}/`,
+    'x-anon-id':      process.env.ANON_ID || '5aee4f70-ffda-4996-bb41-bd665b623dc3'
+  };
+}
+
+// ─── ESCANEO ──────────────────────────────────────────────────────────────────
+
+/**
+ * Escanea un país + marca específicos.
+ * Devuelve { found, saved, errors }
+ */
+async function scanCountryBrand(country, brandKey) {
+  const countryConfig = COUNTRIES[country];
+  const brand = BRANDS[brandKey];
+  const baseUrl = `https://www.${countryConfig.domain}/api/v2/catalog/items`;
+
+  let totalFound = 0, totalSaved = 0, errors = 0;
+
+  for (const catalogId of brand.catalogIds) {
     try {
-        await bot.sendMessage(CHAT_ID, `<code>[${time}]</code> ${msg}`, { parse_mode: 'HTML' });
-    } catch (e) {
-        console.error("Error enviando log a Telegram", e.message);
-    }
-}
+      await randomDelay(500, 1500);
 
-// --- LÓGICA PRINCIPAL ---
+      const params = new URLSearchParams({
+        per_page: '96',
+        catalog_ids: catalogId,
+        order: 'newest_first',
+        search_text: brand.searchTerms[0],
+        currency: countryConfig.currency,
+      });
 
-async function scanAdidas() {
-    await sendLog("🔎 Iniciando escaneo de Adidas...");
-    try {
-        const url = "https://www.vinted.es/api/v2/catalog/items?per_page=96&catalog_ids=5&order=newest_first&search_text=adidas";
-        
-        const res = await axios.get(url, {
-            headers: {
-                'Cookie': process.env.VINTED_COOKIE,
-                'x-csrf-token': process.env.VINTED_CSRF,
-                'User-Agent': process.env.USER_AGENT,
-                'x-anon-id': '5aee4f70-ffda-4996-bb41-bd665b623dc3'
-            }
-        });
+      // Filtros de precio si están configurados
+      if (PRICE_FILTERS.min) params.append('price_from', PRICE_FILTERS.min);
+      if (PRICE_FILTERS.max) params.append('price_to', PRICE_FILTERS.max);
 
-        const items = res.data.items;
-        let nuevos = 0;
+      const res = await axios.get(`${baseUrl}?${params}`, {
+        headers: buildHeaders(country),
+        timeout: 10000
+      });
 
-        for (let item of items) {
-            const exists = await Item.findOne({ vintedId: item.id });
-            if (!exists) {
-                await Item.create({
-                    vintedId: item.id,
-                    title: item.title,
-                    price: item.price.amount,
-                    favs: item.favourite_count,
-                    url: `https://www.vinted.es${item.path}`
-                });
-                nuevos++;
-            }
+      const items = res.data?.items || [];
+      totalFound += items.length;
+
+      for (const item of items) {
+        const exists = await Item.findOne({ vintedId: String(item.id) });
+        if (!exists) {
+          await Item.create({
+            vintedId:  String(item.id),
+            country,
+            brand:     brandKey,
+            title:     item.title,
+            price:     parseFloat(item.price?.amount || 0),
+            size:      item.size_title || 'N/A',
+            favs:      item.favourite_count || 0,
+            url:       `https://www.${countryConfig.domain}${item.path}`,
+            condition: item.status || 'unknown',
+            imageUrl:  item.photo?.url || null,
+          });
+          totalSaved++;
         }
-        await sendLog(`📊 Escaneo finalizado. Encontrados: ${items.length} | Nuevos guardados: ${nuevos}`);
+      }
     } catch (e) {
-        await sendLog(`⚠️ Error en escaneo: ${e.response?.status || e.message}`);
-        if (e.response?.status === 401) await sendLog("🚨 ¡LA COOKIE HA CADUCADO! Renuévala en Render.");
+      errors++;
+      const status = e.response?.status;
+      if (status === 401) {
+        await log(`🚨 <b>COOKIE CADUCADA</b> en [${country}]. Renuévala en las env vars.`, true);
+      } else if (status === 429) {
+        await log(`⚠️ Rate limit en [${country}/${brandKey}]. Esperando 60s...`);
+        await sleep(60000);
+      } else {
+        console.error(`Error [${country}/${brandKey}]:`, e.message);
+      }
     }
+  }
+
+  return { found: totalFound, saved: totalSaved, errors };
 }
 
-async function checkWinners() {
-    await sendLog("🕵️ Revisando si hay productos vendidos...");
-    const items = await Item.find({ isSold: false });
-    let vendidos = 0;
+/**
+ * Escaneo completo: todos los países activos × marcas activas (estacional).
+ */
+async function runFullScan() {
+  const activeBrands = getActiveBrands();
+  const activeCountries = Object.keys(COUNTRIES).filter(c => COUNTRIES[c].active);
 
-    for (let item of items) {
-        try {
-            // Esperamos un poco entre cada chequeo para no saturar
-            await new Promise(r => setTimeout(r, 1000)); 
-            await axios.get(`https://www.vinted.es/api/v2/items/${item.vintedId}`, {
-                headers: { 'User-Agent': process.env.USER_AGENT }
-            });
-        } catch (e) {
-            if (e.response && e.response.status === 404) {
-                const hours = (Date.now() - item.createdAt) / 3600000;
-                
-                // NOTIFICACIÓN DE GANADOR (Mensaje especial)
-                const alertMsg = `🔥 <b>¡PRODUCTO GANADOR DETECTADO!</b>\n\n` +
-                                 `📦 <b>Articulo:</b> ${item.title}\n` +
-                                 `💰 <b>Precio:</b> ${item.price}€\n` +
-                                 `❤️ <b>Favoritos:</b> ${item.favs}\n` +
-                                 `⏱️ <b>Vendido en:</b> ${hours.toFixed(1)} horas\n` +
-                                 `🔗 <a href="${item.url}">Ver en Vinted</a>`;
-                
-                await bot.sendMessage(CHAT_ID, alertMsg, { parse_mode: 'HTML' });
-                
-                item.isSold = true;
-                await item.save();
-                vendidos++;
-            }
-        }
+  await log(`🔎 <b>Iniciando escaneo completo</b>\n📦 Marcas: ${activeBrands.join(', ')}\n🌍 Países: ${activeCountries.join(', ')}`);
+
+  let totalFound = 0, totalSaved = 0;
+  const todayKey = new Date().toISOString().slice(0, 10);
+
+  for (const country of activeCountries) {
+    for (const brandKey of activeBrands) {
+      const result = await scanCountryBrand(country, brandKey);
+      totalFound += result.found;
+      totalSaved += result.saved;
+
+      // Actualizar stats diarias
+      await DailyStats.findOneAndUpdate(
+        { date: todayKey },
+        {
+          $inc: {
+            totalScanned: result.found,
+            [`byCountry.${country}`]: result.saved,
+            [`byBrand.${brandKey}`]: result.saved,
+          }
+        },
+        { upsert: true }
+      );
+
+      await randomDelay(1000, 3000); // Pausa entre país/marca
     }
-    await sendLog(`🏁 Fin de revisión. Ganadores encontrados esta vez: ${vendidos}`);
+  }
+
+  await log(`📊 Escaneo completo. Vistos: <b>${totalFound}</b> | Nuevos: <b>${totalSaved}</b>`);
 }
 
-// Mensaje de inicio
-sendLog("🚀 <b>Bot Online</b>. Monitorizando Adidas 24/7.");
+// ─── DETECCIÓN DE VENTAS ──────────────────────────────────────────────────────
 
-// Intervalos
-setInterval(scanAdidas, 15 * 60 * 1000); // Escaneo cada 15 min
-setInterval(checkWinners, 60 * 60 * 1000); // Revisión cada 1 hora
+/**
+ * Verifica si un item sigue activo en Vinted.
+ * Devuelve: 'active' | 'sold' | 'error'
+ */
+async function checkItemStatus(item) {
+  const countryConfig = COUNTRIES[item.country] || COUNTRIES['ES'];
+  try {
+    await axios.get(`https://www.${countryConfig.domain}/api/v2/items/${item.vintedId}`, {
+      headers: { 'User-Agent': buildHeaders(item.country)['User-Agent'] },
+      timeout: 8000
+    });
+    return 'active';
+  } catch (e) {
+    if (e.response?.status === 404) return 'sold';
+    return 'error';
+  }
+}
+
+/**
+ * Revisa todos los items activos y detecta los vendidos.
+ */
+async function runWinnerCheck() {
+  await log("🕵️ Revisando productos vendidos...");
+
+  // Solo los items con más de 1h de antigüedad para evitar falsos positivos
+  const cutoff = new Date(Date.now() - 60 * 60 * 1000);
+  const items = await Item.find({
+    isSold: false,
+    scannedAt: { $lt: cutoff }
+  }).limit(500); // Lote de 500 para no saturar
+
+  let vendidos = 0;
+  const todayKey = new Date().toISOString().slice(0, 10);
+
+  for (const item of items) {
+    await randomDelay(800, 2000);
+    const status = await checkItemStatus(item);
+
+    item.checkedAt = new Date();
+
+    if (status === 'sold') {
+      const ms = Date.now() - item.scannedAt.getTime();
+      const hours = ms / 3600000;
+      item.isSold = true;
+      item.soldAt = new Date();
+      item.hoursToSell = parseFloat(hours.toFixed(2));
+      item.score = calcScore(item.favs, hours, item.price);
+      await item.save();
+      vendidos++;
+
+      // Actualizar stats
+      await DailyStats.findOneAndUpdate(
+        { date: todayKey },
+        {
+          $inc: {
+            totalSold: 1,
+            ...(hours < 24 ? { fastSellers: 1 } : {})
+          }
+        },
+        { upsert: true }
+      );
+
+      // Solo notificar si se vendió en < 24h (ganador)
+      if (hours < 24 && !item.notified) {
+        await notifyWinner(item);
+        item.notified = true;
+        await item.save();
+      }
+    } else if (status === 'active') {
+      await item.save(); // Actualiza checkedAt
+    }
+    // 'error' → ignorar, reintentar la próxima vez
+  }
+
+  await log(`🏁 Revisión completa. Vendidos esta ronda: <b>${vendidos}</b>`);
+}
+
+// ─── NOTIFICACIONES ───────────────────────────────────────────────────────────
+
+/** Emoji de urgencia según velocidad de venta */
+function urgencyLabel(hours) {
+  if (hours < 2)  return '⚡ ULTRA RÁPIDO';
+  if (hours < 6)  return '🔥 MUY RÁPIDO';
+  if (hours < 12) return '🚀 RÁPIDO';
+  return '✅ MENOS DE 24H';
+}
+
+/** Manda notificación de ganador a Telegram */
+async function notifyWinner(item) {
+  const countryConfig = COUNTRIES[item.country] || {};
+  const brand = BRANDS[item.brand] || {};
+  const urgency = urgencyLabel(item.hoursToSell);
+
+  const msg = `
+${urgency} <b>PRODUCTO GANADOR</b>
+
+🏷️ <b>${item.title}</b>
+👟 Marca: <b>${brand.displayName || item.brand}</b>
+🌍 País: <b>${countryConfig.flag || ''} ${item.country}</b>
+💰 Precio: <b>${item.price}€</b>
+📏 Talla: <b>${item.size}</b>
+❤️ Favoritos: <b>${item.favs}</b>
+⏱️ Vendido en: <b>${item.hoursToSell.toFixed(1)}h</b>
+⭐ Score rentabilidad: <b>${item.score}/100</b>
+🔗 <a href="${item.url}">Ver en Vinted</a>
+
+💡 <i>Busca este modelo en tu proveedor</i>
+`.trim();
+
+  try {
+    if (item.imageUrl) {
+      await bot.sendPhoto(CHAT_ID, item.imageUrl, { caption: msg, parse_mode: 'HTML' });
+    } else {
+      await bot.sendMessage(CHAT_ID, msg, { parse_mode: 'HTML' });
+    }
+  } catch (e) {
+    // Fallback sin imagen
+    await bot.sendMessage(CHAT_ID, msg, { parse_mode: 'HTML' }).catch(console.error);
+  }
+}
+
+// ─── COMANDOS DE TELEGRAM ─────────────────────────────────────────────────────
+
+bot.onText(/\/start/, async (msg) => {
+  await bot.sendMessage(msg.chat.id, `
+👟 <b>Vinted Sneaker Spy</b> — Online
+
+Comandos disponibles:
+/stats — Estadísticas del día
+/top — Top 10 productos ganadores
+/marca [nombre] — Stats por marca (ej: /marca nike)
+/pais [código] — Stats por país (ej: /pais FR)
+/scan — Forzar escaneo ahora
+/check — Forzar revisión de vendidos
+/temporada — Ver marcas activas esta temporada
+  `.trim(), { parse_mode: 'HTML' });
+});
+
+bot.onText(/\/stats/, async (msg) => {
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const stats = await DailyStats.findOne({ date: todayKey });
+  if (!stats) {
+    await bot.sendMessage(msg.chat.id, '📊 Sin datos por hoy todavía. Espera al primer escaneo.');
+    return;
+  }
+  const text = `
+📊 <b>Stats del ${todayKey}</b>
+
+🔍 Productos escaneados: <b>${stats.totalScanned}</b>
+💸 Vendidos detectados: <b>${stats.totalSold}</b>
+⚡ Vendidos en &lt;24h: <b>${stats.fastSellers}</b>
+
+🏷️ <b>Por marca:</b>
+${[...stats.byBrand.entries()].map(([k, v]) => `  • ${k}: ${v}`).join('\n') || '  Sin datos'}
+
+🌍 <b>Por país:</b>
+${[...stats.byCountry.entries()].map(([k, v]) => `  • ${k}: ${v}`).join('\n') || '  Sin datos'}
+  `.trim();
+  await bot.sendMessage(msg.chat.id, text, { parse_mode: 'HTML' });
+});
+
+bot.onText(/\/top/, async (msg) => {
+  const winners = await Item.find({ isSold: true, hoursToSell: { $lt: 24 } })
+    .sort({ score: -1 })
+    .limit(10);
+
+  if (!winners.length) {
+    await bot.sendMessage(msg.chat.id, '🏆 Sin ganadores detectados aún.');
+    return;
+  }
+
+  let text = '🏆 <b>Top 10 Productos Ganadores</b>\n\n';
+  winners.forEach((item, i) => {
+    text += `${i + 1}. <b>${item.title}</b>\n`;
+    text += `   💰 ${item.price}€ | ⏱ ${item.hoursToSell}h | ⭐ Score: ${item.score}\n`;
+    text += `   🌍 ${item.country} | 👟 ${item.brand}\n\n`;
+  });
+
+  await bot.sendMessage(msg.chat.id, text, { parse_mode: 'HTML' });
+});
+
+bot.onText(/\/marca (.+)/, async (msg, match) => {
+  const brandKey = match[1].toUpperCase();
+  const count = await Item.countDocuments({ brand: brandKey, isSold: true });
+  const avg = await Item.aggregate([
+    { $match: { brand: brandKey, isSold: true, hoursToSell: { $exists: true } } },
+    { $group: { _id: null, avgHours: { $avg: '$hoursToSell' }, avgPrice: { $avg: '$price' } } }
+  ]);
+
+  const a = avg[0] || {};
+  await bot.sendMessage(msg.chat.id, `
+👟 <b>Stats de ${brandKey}</b>
+
+💸 Total vendidos: <b>${count}</b>
+⏱ Tiempo medio venta: <b>${a.avgHours?.toFixed(1) || 'N/A'}h</b>
+💰 Precio medio: <b>${a.avgPrice?.toFixed(2) || 'N/A'}€</b>
+  `.trim(), { parse_mode: 'HTML' });
+});
+
+bot.onText(/\/pais (.+)/, async (msg, match) => {
+  const country = match[1].toUpperCase();
+  const count = await Item.countDocuments({ country, isSold: true });
+  const topBrand = await Item.aggregate([
+    { $match: { country, isSold: true } },
+    { $group: { _id: '$brand', total: { $sum: 1 } } },
+    { $sort: { total: -1 } },
+    { $limit: 3 }
+  ]);
+
+  await bot.sendMessage(msg.chat.id, `
+🌍 <b>Stats de ${country}</b>
+
+💸 Total vendidos: <b>${count}</b>
+🏆 Marcas más vendidas:
+${topBrand.map((b, i) => `  ${i + 1}. ${b._id}: ${b.total}`).join('\n') || '  Sin datos'}
+  `.trim(), { parse_mode: 'HTML' });
+});
+
+bot.onText(/\/scan/, async (msg) => {
+  await bot.sendMessage(msg.chat.id, '🔎 Iniciando escaneo manual...');
+  await runFullScan();
+});
+
+bot.onText(/\/check/, async (msg) => {
+  await bot.sendMessage(msg.chat.id, '🕵️ Iniciando revisión manual de ventas...');
+  await runWinnerCheck();
+});
+
+bot.onText(/\/temporada/, async (msg) => {
+  const active = getActiveBrands();
+  const month = new Date().getMonth() + 1;
+  const season = month >= 6 && month <= 8 ? '☀️ Verano' :
+                 month >= 12 || month <= 2 ? '❄️ Invierno' :
+                 month >= 3 && month <= 5  ? '🌸 Primavera' : '🍂 Otoño';
+
+  await bot.sendMessage(msg.chat.id, `
+🗓️ <b>Temporada activa: ${season}</b>
+
+Marcas monitorizadas ahora mismo:
+${active.map(b => `  ✅ ${BRANDS[b]?.displayName || b}`).join('\n')}
+  `.trim(), { parse_mode: 'HTML' });
+});
+
+// ─── ARRANQUE ─────────────────────────────────────────────────────────────────
+
+(async () => {
+  await log("🚀 <b>Vinted Sneaker Spy Online</b>\nMulti-país · Multi-marca · Modo Profesional");
+  await sleep(3000); // Espera a que MongoDB conecte
+
+  await runFullScan();
+  await runWinnerCheck();
+})();
+
+// Escaneo cada 8 minutos (balanceando velocidad vs detección de bot)
+setInterval(runFullScan, 8 * 60 * 1000);
+
+// Revisión de vendidos cada 45 minutos
+setInterval(runWinnerCheck, 45 * 60 * 1000);
+
+// Resumen diario a las 9:00 AM
+setInterval(async () => {
+  const now = new Date();
+  if (now.getHours() === 9 && now.getMinutes() < 8) {
+    const ayer = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const stats = await DailyStats.findOne({ date: ayer });
+    if (stats) {
+      await log(`
+📅 <b>Resumen de ayer (${ayer})</b>
+🔍 Escaneados: ${stats.totalScanned}
+💸 Vendidos: ${stats.totalSold}
+⚡ Ganadores (&lt;24h): ${stats.fastSellers}
+      `.trim(), true);
+    }
+  }
+}, 8 * 60 * 1000);
