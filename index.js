@@ -103,22 +103,40 @@ function calcScore(favs, hoursToSell, price) {
 }
 
 /**
+ * Extrae el CSRF token de la cookie si no está definido por separado.
+ * Busca _vinted_fr_session=VALOR o x-csrf-token=VALOR dentro de la cookie.
+ */
+function extractCsrf(cookieStr) {
+  // Intenta sacar el valor de _vinted_fr_session (Vinted lo usa como CSRF en invitado)
+  const match = cookieStr?.match(/_vinted_fr_session=([^;]+)/);
+  if (match) return match[1];
+  // Fallback: primer UUID que encuentre en la cookie
+  const uuid = cookieStr?.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  if (uuid) return uuid[0];
+  return '';
+}
+
+/**
  * Construye headers realistas para la petición a Vinted.
  * Rota el User-Agent si hay múltiples definidos.
+ * Si no hay CSRF definido, lo extrae automáticamente de la cookie.
  */
 function buildHeaders(country) {
   const agents = (process.env.USER_AGENTS || process.env.USER_AGENT || '').split('|||');
   const agent = agents[Math.floor(Math.random() * agents.length)].trim();
   const countryConfig = COUNTRIES[country];
 
+  const cookie = countryConfig.cookie || process.env.VINTED_COOKIE || '';
+  const csrf   = countryConfig.csrf   || process.env.VINTED_CSRF   || extractCsrf(cookie);
+
   return {
-    'Cookie':         countryConfig.cookie || process.env.VINTED_COOKIE,
-    'x-csrf-token':   countryConfig.csrf   || process.env.VINTED_CSRF,
-    'User-Agent':     agent,
-    'Accept':         'application/json, text/plain, */*',
+    'Cookie':          cookie,
+    'x-csrf-token':    csrf,
+    'User-Agent':      agent,
+    'Accept':          'application/json, text/plain, */*',
     'Accept-Language': countryConfig.lang,
-    'Referer':        `https://www.${countryConfig.domain}/`,
-    'x-anon-id':      process.env.ANON_ID || '5aee4f70-ffda-4996-bb41-bd665b623dc3'
+    'Referer':         `https://www.${countryConfig.domain}/`,
+    'x-anon-id':       process.env.ANON_ID || extractCsrf(cookie) || '5aee4f70-ffda-4996-bb41-bd665b623dc3'
   };
 }
 
