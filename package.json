@@ -1,17 +1,17 @@
 {
   "name": "vinted-sneaker-spy",
-  "version": "2.0.0",
-  "description": "Monitor profesional de sneakers en Vinted — Multi-país, multi-marca, estacional",
-  "main": "bot.js",
+  "version": "4.0.0",
+  "description": "Monitor profesional de sneakers en Vinted — Enterprise Edition",
+  "main": "index.js",
   "scripts": {
-    "start": "node bot.js",
-    "dev": "nodemon bot.js"
+    "start": "node index.js",
+    "dev":   "nodemon index.js"
   },
   "dependencies": {
-    "axios": "^1.7.2",
-    "dotenv": "^16.4.5",
-    "mongoose": "^8.4.1",
-    "node-telegram-bot-api": "^0.66.0"
+    "axios":                  "^1.7.2",
+    "dotenv":                 "^16.4.5",
+    "mongoose":               "^8.4.1",
+    "node-telegram-bot-api":  "^0.66.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.3"
