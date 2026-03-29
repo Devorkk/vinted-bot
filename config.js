@@ -1,113 +1,111 @@
+'use strict';
+
 /**
  * ╔══════════════════════════════════════════════════════════════╗
- * ║                    CONFIGURACIÓN CENTRAL                     ║
- * ║        Marcas · Países · Estacionalidad · Filtros           ║
+ * ║              CONFIGURACIÓN CENTRAL v4                        ║
  * ╚══════════════════════════════════════════════════════════════╝
  */
 
+// ─── IDs DE CATÁLOGO REALES (extraídos del HAR de vinted.es) ─────────────────
+// Verificados directamente en la API de Vinted ES.
+// 1231 = Calzado Hombre (contiene: zapatillas, botas, zapatos vestir...)
+// 1242 = Zapatillas Mujer (subcategoría dentro de 1231 en algunos endpoints)
+// 16   = Calzado Mujer (categoría raíz mujer)
+// Para máxima cobertura usamos 1231 que incluye todas las subcategorías.
+
+const CATALOG_IDS = {
+  shoes: [1231, 1242], // Solo calzado — hombre + mujer
+};
+
 // ─── MARCAS ───────────────────────────────────────────────────────────────────
-// catalogIds: IDs de Vinted para la categoría de zapatillas de cada marca
-// Ajusta estos IDs haciendo fetch a /api/v2/catalog/categories si cambian
+// searchTerms: términos de búsqueda en la API. El primero es el principal.
+// Se busca por término, no solo por ID de marca, para capturar también
+// a vendedores que ponen "Sin marca" pero escriben la marca en el título.
 
 const BRANDS = {
   ADIDAS: {
     displayName: 'Adidas',
-    searchTerms: ['adidas'],
-    catalogIds: ['1231', '1242'], // Zapatillas hombre + mujer
-    // Temporadas en que este brand tiene más salida
+    searchTerms: ['adidas samba', 'adidas gazelle', 'adidas campus', 'adidas'],
     seasons: ['all'],
-    // Modelos que históricamente vuelan (para filtrar título)
-    hotModels: ['samba', 'gazelle', 'campus', 'forum', 'spezial', 'sl72', 'stan smith', 'superstar'],
+    hotModels: ['samba', 'gazelle', 'campus', 'forum', 'spezial', 'sl72', 'stan smith', 'superstar', 'handball'],
   },
   NIKE: {
     displayName: 'Nike',
-    searchTerms: ['nike'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['nike dunk', 'nike air force', 'nike air max', 'jordan', 'nike'],
     seasons: ['all'],
-    hotModels: ['dunk', 'air force', 'air max', 'jordan', 'cortez', 'blazer', 'sb'],
-  },
-  ASICS: {
-    displayName: 'Asics',
-    searchTerms: ['asics'],
-    catalogIds: ['1231', '1242'],
-    seasons: ['spring', 'summer', 'fall'],
-    hotModels: ['gel lyte', 'gel kayano', 'gel nimbus', 'gt-2000', 'novablast', 'kayano'],
+    hotModels: ['dunk', 'air force 1', 'air max', 'jordan', 'cortez', 'blazer', 'sb dunk', 'huarache'],
   },
   NEW_BALANCE: {
     displayName: 'New Balance',
-    searchTerms: ['new balance'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['new balance 550', 'new balance 990', 'new balance 9060', 'new balance'],
     seasons: ['all'],
-    hotModels: ['550', '990', '992', '993', '574', '530', '2002r', '9060'],
+    hotModels: ['550', '990', '992', '993', '574', '530', '2002r', '9060', '1906'],
+  },
+  ASICS: {
+    displayName: 'Asics',
+    searchTerms: ['asics gel', 'asics'],
+    seasons: ['spring', 'summer', 'fall'],
+    hotModels: ['gel lyte', 'gel kayano', 'gel nimbus', 'novablast', 'gt-2000', 'gel-1130'],
   },
   PUMA: {
     displayName: 'Puma',
-    searchTerms: ['puma'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['puma suede', 'puma palermo', 'puma speedcat', 'puma'],
     seasons: ['spring', 'summer', 'fall'],
     hotModels: ['suede', 'palermo', 'speedcat', 'clyde', 'rs-x'],
   },
   VANS: {
     displayName: 'Vans',
-    searchTerms: ['vans'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['vans old skool', 'vans sk8', 'vans'],
     seasons: ['spring', 'summer', 'fall'],
     hotModels: ['old skool', 'sk8-hi', 'authentic', 'era', 'slip-on'],
   },
   CONVERSE: {
     displayName: 'Converse',
-    searchTerms: ['converse'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['converse chuck', 'converse all star', 'converse'],
     seasons: ['spring', 'summer'],
-    hotModels: ['chuck taylor', 'all star', 'run star', 'chuck 70'],
+    hotModels: ['chuck taylor', 'chuck 70', 'all star', 'run star'],
   },
   SALOMON: {
     displayName: 'Salomon',
-    searchTerms: ['salomon'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['salomon xt', 'salomon'],
     seasons: ['fall', 'winter'],
     hotModels: ['xt-6', 'xt-4', 'speedcross', 'xa pro', 'pulsar'],
   },
   UGG: {
     displayName: 'UGG',
-    searchTerms: ['ugg'],
-    catalogIds: ['1231', '1242', '231'], // zapatillas + botas
+    searchTerms: ['ugg ultra mini', 'ugg tazz', 'ugg tasman', 'ugg classic', 'ugg'],
     seasons: ['fall', 'winter'],
-    hotModels: ['classic', 'ultra mini', 'tazz', 'tasman', 'neumel', 'fluff yeah'],
+    hotModels: ['ultra mini', 'tazz', 'tasman', 'neumel', 'fluff yeah', 'classic'],
   },
   THE_NORTH_FACE: {
     displayName: 'The North Face',
-    searchTerms: ['the north face', 'north face'],
-    catalogIds: ['1231', '1242', '231'],
+    searchTerms: ['north face nuptse', 'north face vectiv', 'north face'],
     seasons: ['fall', 'winter'],
-    hotModels: ['nuptse', 'vectiv', 'back-to-berkeley'],
+    hotModels: ['nuptse', 'vectiv', 'back-to-berkeley', 'berkeley'],
   },
   REEBOK: {
     displayName: 'Reebok',
-    searchTerms: ['reebok'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['reebok club c', 'reebok classic', 'reebok'],
     seasons: ['all'],
-    hotModels: ['classic', 'club c', 'workout', 'instapump', 'freestyle'],
+    hotModels: ['club c', 'classic leather', 'workout', 'instapump', 'freestyle'],
   },
   BIRKENSTOCK: {
     displayName: 'Birkenstock',
-    searchTerms: ['birkenstock'],
-    catalogIds: ['1231', '1242', '231'],
+    searchTerms: ['birkenstock arizona', 'birkenstock boston', 'birkenstock'],
     seasons: ['spring', 'summer'],
     hotModels: ['arizona', 'boston', 'mayari', 'gizeh', 'milano'],
   },
   ON_RUNNING: {
     displayName: 'On Running',
-    searchTerms: ['on running', 'on cloud'],
-    catalogIds: ['1231', '1242'],
+    searchTerms: ['on running cloud', 'on cloudmonster', 'on running'],
     seasons: ['spring', 'summer', 'fall'],
-    hotModels: ['cloudmonster', 'cloudnova', 'cloud 5', 'cloudstratus'],
+    hotModels: ['cloudmonster', 'cloudnova', 'cloud 5', 'cloudstratus', 'cloudsurfer'],
   },
 };
 
 // ─── PAÍSES ───────────────────────────────────────────────────────────────────
-// Necesitas una cookie válida POR PAÍS para los que actives.
-// Las vars de entorno siguen el patrón: COOKIE_ES, CSRF_ES, COOKIE_FR, etc.
+// active: false = país ignorado hasta que pongas su cookie en las env vars.
+// Para activar un país: pon su cookie → cambia active a true.
 
 const COUNTRIES = {
   ES: {
@@ -124,7 +122,7 @@ const COUNTRIES = {
     lang:     'fr-FR,fr;q=0.9',
     currency: 'EUR',
     flag:     '🇫🇷',
-    active:   false,
+    active:   false, // Activa cuando tengas COOKIE_FR
     cookie:   process.env.COOKIE_FR,
     csrf:     process.env.CSRF_FR,
   },
@@ -182,67 +180,49 @@ const COUNTRIES = {
     cookie:   process.env.COOKIE_PL,
     csrf:     process.env.CSRF_PL,
   },
-  CZ: {
-    domain:   'vinted.cz',
-    lang:     'cs-CZ,cs;q=0.9',
-    currency: 'CZK',
-    flag:     '🇨🇿',
-    active:   false,  // Actívalo cuando tengas la cookie
-    cookie:   process.env.COOKIE_CZ,
-    csrf:     process.env.CSRF_CZ,
-  },
   UK: {
     domain:   'vinted.co.uk',
     lang:     'en-GB,en;q=0.9',
     currency: 'GBP',
     flag:     '🇬🇧',
-    active:   false,  // Actívalo cuando tengas la cookie
+    active:   false,
     cookie:   process.env.COOKIE_UK,
     csrf:     process.env.CSRF_UK,
   },
 };
 
-// ─── LÓGICA ESTACIONAL ────────────────────────────────────────────────────────
+// ─── ESTACIONALIDAD ───────────────────────────────────────────────────────────
 
-/**
- * Devuelve la temporada actual basándose en el mes.
- * Puedes ajustar los rangos si tu mercado es más cálido/frío.
- */
 function getCurrentSeason() {
-  const month = new Date().getMonth() + 1; // 1-12
-  if (month >= 3  && month <= 5)  return 'spring';
-  if (month >= 6  && month <= 8)  return 'summer';
-  if (month >= 9  && month <= 11) return 'fall';
-  return 'winter'; // dic, ene, feb
+  const m = new Date().getMonth() + 1;
+  if (m >= 3  && m <= 5)  return 'spring';
+  if (m >= 6  && m <= 8)  return 'summer';
+  if (m >= 9  && m <= 11) return 'fall';
+  return 'winter';
 }
 
-/**
- * Devuelve las marcas a escanear en este momento.
- * Combina las que son "all" + las que coinciden con la temporada actual.
- * 
- * Lógica:
- *   - 'all'    → siempre activa
- *   - 'summer' → junio-agosto
- *   - 'winter' → dic-feb (UGG, TNF, etc.)
- *   - 'spring' → mar-may
- *   - 'fall'   → sep-nov
- */
 function getActiveBrands() {
   const season = getCurrentSeason();
-  return Object.keys(BRANDS).filter(key => {
-    const s = BRANDS[key].seasons;
+  return Object.keys(BRANDS).filter(k => {
+    const s = BRANDS[k].seasons;
     return s.includes('all') || s.includes(season);
   });
 }
 
 // ─── FILTROS DE PRECIO ────────────────────────────────────────────────────────
-// Define tu rango de precio de interés.
-// null = sin límite
 
 const PRICE_FILTERS = {
-  min: process.env.PRICE_MIN || null,  // Ej: "15"
-  max: process.env.PRICE_MAX || null,  // Ej: "200"
+  min: process.env.PRICE_MIN || null,
+  max: process.env.PRICE_MAX || null,
 };
 
 // ─── EXPORTS ──────────────────────────────────────────────────────────────────
-module.exports = { BRANDS, COUNTRIES, getActiveBrands, getCurrentSeason, PRICE_FILTERS };
+
+module.exports = {
+  BRANDS,
+  COUNTRIES,
+  CATALOG_IDS,
+  getActiveBrands,
+  getCurrentSeason,
+  PRICE_FILTERS,
+};
