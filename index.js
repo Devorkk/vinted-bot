@@ -328,19 +328,52 @@ async function runFullScan() {
 
 async function checkItemStatus(item) {
   const countryConfig = COUNTRIES[item.country] || COUNTRIES['ES'];
-  try {
+
+  const doRequest = async () => {
     const headers = await buildHeaders(item.country);
     const res = await axios.get(
       `https://www.${countryConfig.domain}/api/v2/items/${item.vintedId}`,
-      { headers, timeout: 10000 }
+      { headers, timeout: 12000 }
     );
-    const v = res.data?.item;
+    return res.data?.item;
+  };
+
+  try {
+    const v = await doRequest();
     if (!v) return 'error';
-    if (v.is_sold || v.is_closed || v.is_visible === false) return 'sold';
+
+    // Activo claro
+    if (v.is_visible === true && !v.is_sold && !v.is_closed) return 'active';
+
+    // Vendido claro — doble confirmación: esperamos 8s y volvemos a pedir
+    if (v.is_sold || v.is_closed || v.is_reserved || v.is_visible === false) {
+      await sleep(8000);
+      try {
+        const v2 = await doRequest();
+        if (!v2) return 'sold'; // 2a vez sin datos = vendido
+        if (v2.is_sold || v2.is_closed || v2.is_visible === false) return 'sold';
+        return 'active'; // Falso positivo — sigue vivo
+      } catch (e2) {
+        if (e2.response?.status === 404) return 'sold';
+        return 'error';
+      }
+    }
+
     return 'active';
   } catch (e) {
-    if (e.response?.status === 404) return 'sold';
-    return 'error';
+    // 404 confirmado = vendido. Cualquier otro error (timeout, 403, 429) = no sabemos
+    if (e.response?.status === 404) {
+      // Doble confirmación también para 404
+      await sleep(5000);
+      try {
+        await doRequest();
+        return 'active'; // Si ahora responde, era un error temporal
+      } catch (e2) {
+        if (e2.response?.status === 404) return 'sold';
+        return 'error';
+      }
+    }
+    return 'error'; // timeout, 403, 429 etc → no marcar como vendido
   }
 }
 
