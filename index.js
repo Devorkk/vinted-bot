@@ -147,6 +147,18 @@ function buildHeaders(country) {
  * Escanea un país + marca específicos.
  * Devuelve { found, saved, errors }
  */
+/**
+ * IDs de categorías de calzado en Vinted:
+ * 1231: Zapatillas Hombre
+ * 1242: Zapatillas Mujer
+ * 257: Zapatillas Niños
+ * 258: Zapatillas Niñas
+ */
+const SHOES_CATALOG_IDS = "1231,1242,257,258";
+
+/**
+ * Escanea un país + marca específicos con optimización para Render (Bajo consumo RAM)
+ */
 async function scanCountryBrand(country, brandKey) {
   const countryConfig = COUNTRIES[country];
   const brand = BRANDS[brandKey];
@@ -154,19 +166,22 @@ async function scanCountryBrand(country, brandKey) {
 
   let totalFound = 0, totalSaved = 0, errors = 0;
 
+  // Recorremos los IDs de catálogo de la marca (o los genéricos de calzado)
   for (const catalogId of brand.catalogIds) {
     try {
-      await randomDelay(500, 1500);
+      // Pausa inicial para no entrar "a saco"
+      await randomDelay(1000, 2000);
 
       const params = new URLSearchParams({
-        per_page: '96',
-        catalog_ids: catalogId,
+        per_page: '30',              // <--- REDUCIDO: Solo 30 para no saturar Render
+        catalog_ids: SHOES_CATALOG_IDS, // <--- FILTRO: Solo calzado, nada de ropa
         order: 'newest_first',
-        search_text: brand.searchTerms[0],
+        search_text: brand.searchTerms[0], // Ej: "Nike Jordan 1"
         currency: countryConfig.currency,
+        brand_ids: brand.brandId || ""     // Si tienes el ID de marca oficial, es más preciso
       });
 
-      // Filtros de precio si están configurados
+      // Filtros de precio si están configurados en tu config.js
       if (PRICE_FILTERS.min) params.append('price_from', PRICE_FILTERS.min);
       if (PRICE_FILTERS.max) params.append('price_to', PRICE_FILTERS.max);
 
@@ -178,12 +193,14 @@ async function scanCountryBrand(country, brandKey) {
       const items = res.data?.items || [];
       totalFound += items.length;
 
+      // PROCESAMIENTO SECUENCIAL: Uno por uno para proteger la RAM
       for (const item of items) {
         const exists = await Item.findOne({ vintedId: String(item.id) });
+        
         if (!exists) {
           await Item.create({
             vintedId:  String(item.id),
-            country,
+            country:   country,
             brand:     brandKey,
             title:     item.title,
             price:     parseFloat(item.price?.amount || 0),
@@ -192,20 +209,25 @@ async function scanCountryBrand(country, brandKey) {
             url:       `https://www.${countryConfig.domain}${item.path}`,
             condition: item.status || 'unknown',
             imageUrl:  item.photo?.url || null,
+            scannedAt: new Date(),
+            checkedAt: new Date() // Inicializamos para el cron de ventas
           });
           totalSaved++;
+          
+          // Micro-pausa de 100ms entre inserciones en DB para no bloquear el event loop
+          await sleep(100); 
         }
       }
     } catch (e) {
       errors++;
       const status = e.response?.status;
       if (status === 401) {
-        await log(`🚨 <b>COOKIE CADUCADA</b> en [${country}]. Renuévala en las env vars.`, true);
+        await log(`🚨 <b>COOKIE CADUCADA</b> en [${country}]`, true);
       } else if (status === 429) {
         await log(`⚠️ Rate limit en [${country}/${brandKey}]. Esperando 60s...`);
         await sleep(60000);
       } else {
-        console.error(`Error [${country}/${brandKey}]:`, e.message);
+        console.error(`Error en escaneo [${country}/${brandKey}]:`, e.message);
       }
     }
   }
@@ -667,3 +689,14 @@ setInterval(async () => {
     }
   }
 }, 8 * 60 * 1000);
+
+// Auto-ping cada 5 minutos para evitar que Render se duerma
+const RENDER_EXTERNAL_URL = `https://vinted-bot-l3da.onrender.com`; // Cambia esto por tu URL real
+
+setInterval(() => {
+  http.get(RENDER_EXTERNAL_URL, (res) => {
+    console.log(`[Self-Ping] Status: ${res.statusCode}`);
+  }).on('error', (err) => {
+    console.error(`[Self-Ping] Error: ${err.message}`);
+  });
+}, 5 * 60 * 1000); // Cada 5 minutos
