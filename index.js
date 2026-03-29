@@ -20,13 +20,7 @@ http.createServer((req, res) => {
 }).listen(port, () => console.log(`[HTTP] Servidor activo en puerto ${port}`));
 
 // ─── TELEGRAM ─────────────────────────────────────────────────────────────────
-const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { 
-  polling: {
-    autoStart: true,
-    params: { timeout: 10 },
-    restartOnError: false
-  }
-});
+const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { polling: true });
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 
 // ─── MONGODB ──────────────────────────────────────────────────────────────────
@@ -47,7 +41,8 @@ const ItemSchema = new mongoose.Schema({
   hoursToSell: Number,
   score:       Number,     // Score de rentabilidad calculado
   checkedAt:   Date,       // Última vez que se verificó si sigue activo
-  notified:    { type: Boolean, default: false }
+  notified:    { type: Boolean, default: false },
+  hotNotified: { type: Boolean, default: false }
 });
 
 // Índices para queries rápidas
@@ -133,7 +128,7 @@ function buildHeaders(country) {
   const countryConfig = COUNTRIES[country];
 
   const cookie = (countryConfig.cookie || process.env.VINTED_COOKIE || '').replace(/[\r\n\t]/g, '').trim();
-  const csrf   = countryConfig.csrf   || process.env.VINTED_CSRF   || extractCsrf(cookie);
+  const csrf   = (countryConfig.csrf   || process.env.VINTED_CSRF   || extractCsrf(cookie)).replace(/[\r\n\t]/g, '').trim();
 
   return {
     'Cookie':          cookie,
@@ -335,6 +330,97 @@ async function runWinnerCheck() {
   await log(`🏁 Revisión completa. Vendidos esta ronda: <b>${vendidos}</b>`);
 }
 
+
+// ─── DETECTOR DE PRODUCTOS CALIENTES (LIKES RÁPIDOS) ─────────────────────────
+
+const HOT_LIKES_THRESHOLD = parseInt(process.env.HOT_LIKES_MIN || '8');
+const HOT_LIKES_HOURS     = parseInt(process.env.HOT_LIKES_HOURS || '3');
+
+async function runHotCheck() {
+  const activeCountries = Object.keys(COUNTRIES).filter(c => COUNTRIES[c].active);
+  let hotFound = 0;
+
+  for (const country of activeCountries) {
+    const countryConfig = COUNTRIES[country];
+    const activeBrands  = getActiveBrands();
+
+    for (const brandKey of activeBrands) {
+      try {
+        await randomDelay(600, 1500);
+        const brand  = BRANDS[brandKey];
+        const params = new URLSearchParams({
+          per_page: '96',
+          catalog_ids: brand.catalogIds[0],
+          order: 'newest_first',
+          search_text: brand.searchTerms[0],
+        });
+
+        const res   = await axios.get(`https://www.${countryConfig.domain}/api/v2/catalog/items?${params}`, {
+          headers: buildHeaders(country),
+          timeout: 10000
+        });
+        const items = res.data?.items || [];
+
+        for (const apiItem of items) {
+          const stored = await Item.findOne({ vintedId: String(apiItem.id) });
+          if (!stored || stored.isSold) continue;
+
+          const newFavs  = apiItem.favourite_count || 0;
+          const oldFavs  = stored.favs || 0;
+          const gained   = newFavs - oldFavs;
+          const ageHours = (Date.now() - stored.scannedAt.getTime()) / 3600000;
+
+          stored.favs = newFavs;
+
+          if (gained >= HOT_LIKES_THRESHOLD && ageHours <= HOT_LIKES_HOURS && !stored.hotNotified) {
+            await notifyHot(stored, gained, ageHours);
+            stored.hotNotified = true;
+            hotFound++;
+          }
+
+          await stored.save();
+        }
+      } catch (e) {
+        console.error(`Error hotCheck [${country}/${brandKey}]:`, e.message);
+      }
+    }
+  }
+
+  if (hotFound > 0) {
+    await log(`🔥 Productos calientes detectados esta ronda: <b>${hotFound}</b>`);
+  }
+}
+
+async function notifyHot(item, gained, ageHours) {
+  const countryConfig = COUNTRIES[item.country] || {};
+  const brand         = BRANDS[item.brand] || {};
+
+  const msg = [
+    '🔥 <b>PRODUCTO CALIENTE — LIKES DISPARADOS</b>',
+    '',
+    `🏷️ <b>${item.title}</b>`,
+    `👟 Marca: <b>${brand.displayName || item.brand}</b>`,
+    `🌍 País: <b>${countryConfig.flag || ''} ${item.country}</b>`,
+    `💰 Precio: <b>${item.price}€</b>`,
+    `📏 Talla: <b>${item.size}</b>`,
+    `❤️ Likes totales: <b>${item.favs}</b>`,
+    `📈 Ganados en ${ageHours.toFixed(1)}h: <b>+${gained} likes</b>`,
+    `🔗 <a href="${item.url}">Ver en Vinted</a>`,
+    '',
+    '💡 <i>Alta demanda — busca este modelo en tu proveedor</i>'
+  ].join('\n');
+
+  try {
+    if (item.imageUrl) {
+      await bot.sendPhoto(CHAT_ID, item.imageUrl, { caption: msg, parse_mode: 'HTML' });
+    } else {
+      await bot.sendMessage(CHAT_ID, msg, { parse_mode: 'HTML' });
+    }
+  } catch (e) {
+    await bot.sendMessage(CHAT_ID, msg, { parse_mode: 'HTML' }).catch(console.error);
+  }
+}
+
 // ─── NOTIFICACIONES ───────────────────────────────────────────────────────────
 
 /** Emoji de urgencia según velocidad de venta */
@@ -381,6 +467,23 @@ ${urgency} <b>PRODUCTO GANADOR</b>
 
 // ─── COMANDOS DE TELEGRAM ─────────────────────────────────────────────────────
 
+bot.onText(/\/hot/, async (msg) => {
+  const recent = await Item.find({ hotNotified: true, isSold: false })
+    .sort({ favs: -1 })
+    .limit(10);
+  if (!recent.length) {
+    await bot.sendMessage(msg.chat.id, '🔥 Sin productos calientes detectados aún.');
+    return;
+  }
+  let text = '🔥 <b>Productos calientes activos</b>\n\n';
+  recent.forEach((item, i) => {
+    text += `${i + 1}. <b>${item.title}</b>\n`;
+    text += `   ❤️ ${item.favs} likes | 💰 ${item.price}€ | 🌍 ${item.country}\n`;
+    text += `   <a href="${item.url}">Ver</a>\n\n`;
+  });
+  await bot.sendMessage(msg.chat.id, text, { parse_mode: 'HTML' });
+});
+
 bot.onText(/\/start/, async (msg) => {
   await bot.sendMessage(msg.chat.id, `
 👟 <b>Vinted Sneaker Spy</b> — Online
@@ -392,7 +495,7 @@ Comandos disponibles:
 /pais [código] — Stats por país (ej: /pais FR)
 /scan — Forzar escaneo ahora
 /check — Forzar revisión de vendidos
-/temporada — Ver marcas activas esta temporada
+/temporada — Ver marcas activas esta temporada\n/hot — Ver productos calientes por likes
   `.trim(), { parse_mode: 'HTML' });
 });
 
@@ -513,6 +616,9 @@ ${active.map(b => `  ✅ ${BRANDS[b]?.displayName || b}`).join('\n')}
 
 // Escaneo cada 8 minutos (balanceando velocidad vs detección de bot)
 setInterval(runFullScan, 8 * 60 * 1000);
+
+// Check de productos calientes cada 20 minutos
+setInterval(runHotCheck, 20 * 60 * 1000);
 
 // Revisión de vendidos cada 45 minutos
 setInterval(runWinnerCheck, 45 * 60 * 1000);
