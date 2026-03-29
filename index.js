@@ -259,14 +259,36 @@ async function runFullScan() {
  */
 async function checkItemStatus(item) {
   const countryConfig = COUNTRIES[item.country] || COUNTRIES['ES'];
+  
+  // Usamos la ruta de la API que acabas de descubrir, que suele ser más permisiva
+  const apiUrl = `https://www.${countryConfig.domain}/api/v2/items/${item.vintedId}?content_source=other_user_items`;
+
   try {
-    await axios.get(`https://www.${countryConfig.domain}/api/v2/items/${item.vintedId}`, {
-      headers: { 'User-Agent': buildHeaders(item.country)['User-Agent'] },
-      timeout: 8000
+    const res = await axios.get(apiUrl, {
+      headers: buildHeaders(item.country),
+      timeout: 10000
     });
+
+    const vItem = res.data.item;
+
+    // LÓGICA BASADA EN TU JSON:
+    // Un item está "Vendido" para nosotros si:
+    // - is_visible es false (ya no está a la venta)
+    // - is_closed es true (venta finalizada)
+    // - is_reserved es true (aunque no sea venta final, ya no puedes comprarlo)
+    const isSold = !vItem.is_visible || vItem.is_closed || vItem.is_reserved;
+
+    if (isSold) {
+      return 'sold';
+    }
+
     return 'active';
   } catch (e) {
+    // Si da 404, es que el vendedor ha borrado el anuncio (confirmación de venta/borrado)
     if (e.response?.status === 404) return 'sold';
+    
+    // Si da 403, es que axios está siendo bloqueado. 
+    // En ese caso, la única solución es usar 'got-scraping' o rotar la Cookie.
     return 'error';
   }
 }
