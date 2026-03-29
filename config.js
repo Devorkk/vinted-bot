@@ -13,7 +13,7 @@ const BRANDS = {
   ADIDAS: {
     displayName: 'Adidas',
     searchTerms: ['adidas'],
-    catalogIds: ['5'],   // Zapatillas hombre/mujer
+    catalogIds: ['1231', '1242'], // Zapatillas hombre + mujer
     // Temporadas en que este brand tiene más salida
     seasons: ['all'],
     // Modelos que históricamente vuelan (para filtrar título)
@@ -22,84 +22,84 @@ const BRANDS = {
   NIKE: {
     displayName: 'Nike',
     searchTerms: ['nike'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['all'],
     hotModels: ['dunk', 'air force', 'air max', 'jordan', 'cortez', 'blazer', 'sb'],
   },
   ASICS: {
     displayName: 'Asics',
     searchTerms: ['asics'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['spring', 'summer', 'fall'],
     hotModels: ['gel lyte', 'gel kayano', 'gel nimbus', 'gt-2000', 'novablast', 'kayano'],
   },
   NEW_BALANCE: {
     displayName: 'New Balance',
     searchTerms: ['new balance'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['all'],
     hotModels: ['550', '990', '992', '993', '574', '530', '2002r', '9060'],
   },
   PUMA: {
     displayName: 'Puma',
     searchTerms: ['puma'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['spring', 'summer', 'fall'],
     hotModels: ['suede', 'palermo', 'speedcat', 'clyde', 'rs-x'],
   },
   VANS: {
     displayName: 'Vans',
     searchTerms: ['vans'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['spring', 'summer', 'fall'],
     hotModels: ['old skool', 'sk8-hi', 'authentic', 'era', 'slip-on'],
   },
   CONVERSE: {
     displayName: 'Converse',
     searchTerms: ['converse'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['spring', 'summer'],
     hotModels: ['chuck taylor', 'all star', 'run star', 'chuck 70'],
   },
   SALOMON: {
     displayName: 'Salomon',
     searchTerms: ['salomon'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['fall', 'winter'],
     hotModels: ['xt-6', 'xt-4', 'speedcross', 'xa pro', 'pulsar'],
   },
   UGG: {
     displayName: 'UGG',
     searchTerms: ['ugg'],
-    catalogIds: ['5', '231'],  // zapatillas + botas
+    catalogIds: ['1231', '1242', '231'], // zapatillas + botas
     seasons: ['fall', 'winter'],
     hotModels: ['classic', 'ultra mini', 'tazz', 'tasman', 'neumel', 'fluff yeah'],
   },
   THE_NORTH_FACE: {
     displayName: 'The North Face',
     searchTerms: ['the north face', 'north face'],
-    catalogIds: ['5', '231'],
+    catalogIds: ['1231', '1242', '231'],
     seasons: ['fall', 'winter'],
     hotModels: ['nuptse', 'vectiv', 'back-to-berkeley'],
   },
   REEBOK: {
     displayName: 'Reebok',
     searchTerms: ['reebok'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['all'],
     hotModels: ['classic', 'club c', 'workout', 'instapump', 'freestyle'],
   },
   BIRKENSTOCK: {
     displayName: 'Birkenstock',
     searchTerms: ['birkenstock'],
-    catalogIds: ['5', '231'],
+    catalogIds: ['1231', '1242', '231'],
     seasons: ['spring', 'summer'],
     hotModels: ['arizona', 'boston', 'mayari', 'gizeh', 'milano'],
   },
   ON_RUNNING: {
     displayName: 'On Running',
     searchTerms: ['on running', 'on cloud'],
-    catalogIds: ['5'],
+    catalogIds: ['1231', '1242'],
     seasons: ['spring', 'summer', 'fall'],
     hotModels: ['cloudmonster', 'cloudnova', 'cloud 5', 'cloudstratus'],
   },
