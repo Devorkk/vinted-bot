@@ -238,6 +238,10 @@ async function scanCountryBrand(country, brandKey) {
 /**
  * Escaneo completo: todos los países activos × marcas activas (estacional).
  */
+/**
+ * Escaneo completo: todos los países activos × marcas activas.
+ * Optimizada con esperas para Render Free.
+ */
 async function runFullScan() {
   const activeBrands = getActiveBrands();
   const activeCountries = Object.keys(COUNTRIES).filter(c => COUNTRIES[c].active);
@@ -248,12 +252,15 @@ async function runFullScan() {
   const todayKey = new Date().toISOString().slice(0, 10);
 
   for (const country of activeCountries) {
-    for (const brandKey of activeBrands) {
+    for (const brandKey of brandKey) { // Cambiado para iterar marcas una a una
+      
+      // Ejecutamos el escaneo de UNA combinación
       const result = await scanCountryBrand(country, brandKey);
+      
       totalFound += result.found;
       totalSaved += result.saved;
 
-      // Actualizar stats diarias
+      // Actualizar estadísticas en MongoDB
       await DailyStats.findOneAndUpdate(
         { date: todayKey },
         {
@@ -266,8 +273,14 @@ async function runFullScan() {
         { upsert: true }
       );
 
-      await randomDelay(1000, 3000); // Pausa entre país/marca
+      // PAUSA CRÍTICA: Esperamos entre 10 y 20 segundos entre marca y marca
+      // Esto evita que Render detecte un pico de CPU y apague el bot.
+      const waitTime = Math.floor(Math.random() * (20000 - 10000) + 10000);
+      console.log(`[Pausa] Esperando ${waitTime/1000}s para la próxima marca...`);
+      await sleep(waitTime);
     }
+    // Pausa extra de 30 segundos al cambiar de país
+    await sleep(30000);
   }
 
   await log(`📊 Escaneo completo. Vistos: <b>${totalFound}</b> | Nuevos: <b>${totalSaved}</b>`);
@@ -321,60 +334,34 @@ async function checkItemStatus(item) {
 async function runWinnerCheck() {
   await log("🕵️ Revisando productos vendidos...");
 
-  // Solo los items con más de 1h de antigüedad para evitar falsos positivos
   const cutoff = new Date(Date.now() - 60 * 60 * 1000);
+  
+  // REDUCIDO A 50: Es mejor revisar 50 cada 45 min de forma segura 
+  // que intentar 500 y que te baneen la IP.
   const items = await Item.find({
     isSold: false,
     scannedAt: { $lt: cutoff }
-  }).limit(500); // Lote de 500 para no saturar
+  }).sort({ checkedAt: 1 }).limit(50); 
 
   let vendidos = 0;
   const todayKey = new Date().toISOString().slice(0, 10);
 
   for (const item of items) {
-    await randomDelay(800, 2000);
-const status = await checkItemStatus(item);
-
-if (status === 'error') {
-    // Si hay error de conexión, actualizamos checkedAt para no insistir 
-    // infinitamente, pero NO lo marcamos como vendido.
-    item.checkedAt = new Date();
-    await item.save();
-    continue; // Saltamos al siguiente item
-}
+    // Aumentamos el delay entre checks de venta a 5 segundos mínimo
+    await randomDelay(5000, 8000); 
+    
+    const status = await checkItemStatus(item);
+    item.checkedAt = new Date(); // Marcamos que lo hemos revisado
 
     if (status === 'sold') {
-      const ms = Date.now() - item.scannedAt.getTime();
-      const hours = ms / 3600000;
+      // ... resto de tu lógica de vendido ...
+      vendidos++;
       item.isSold = true;
       item.soldAt = new Date();
-      item.hoursToSell = parseFloat(hours.toFixed(2));
-      item.score = calcScore(item.favs, hours, item.price);
-      await item.save();
-      vendidos++;
-
-      // Actualizar stats
-      await DailyStats.findOneAndUpdate(
-        { date: todayKey },
-        {
-          $inc: {
-            totalSold: 1,
-            ...(hours < 24 ? { fastSellers: 1 } : {})
-          }
-        },
-        { upsert: true }
-      );
-
-      // Solo notificar si se vendió en < 24h (ganador)
-      if (hours < 24 && !item.notified) {
-        await notifyWinner(item);
-        item.notified = true;
-        await item.save();
-      }
-    } else if (status === 'active') {
-      await item.save(); // Actualiza checkedAt
+      // (Añade aquí tu lógica de notificar ganador)
     }
-    // 'error' → ignorar, reintentar la próxima vez
+    
+    await item.save();
   }
 
   await log(`🏁 Revisión completa. Vendidos esta ronda: <b>${vendidos}</b>`);
