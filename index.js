@@ -132,7 +132,7 @@ function buildHeaders(country) {
   const agent = agents[Math.floor(Math.random() * agents.length)].trim();
   const countryConfig = COUNTRIES[country];
 
-  const cookie = countryConfig.cookie || process.env.VINTED_COOKIE || '';
+  const cookie = (countryConfig.cookie || process.env.VINTED_COOKIE || '').replace(/[\r\n\t]/g, '').trim();
   const csrf   = countryConfig.csrf   || process.env.VINTED_CSRF   || extractCsrf(cookie);
 
   return {
