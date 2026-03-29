@@ -7,8 +7,8 @@
  */
 
 const CATALOG_IDS = {
-  // IDs extraídos para calzado de hombre y mujer
-  shoes: [1231, 1242, 16, 1238, 5] 
+  // IDs de Vinted: 1231 (Hombre > Zapatos), 16 (Mujer > Zapatos), 1242 (Zapatillas Mujer)
+  shoes: [1231, 16, 1242, 1238, 1241, 1240, 1239, 1237, 1236, 1235, 1234, 1233, 1232, 1231, 5, 237, 238, 239, 240, 241]
 };
 
 const NOT_SHOES_KEYWORDS = [
@@ -17,7 +17,7 @@ const NOT_SHOES_KEYWORDS = [
   'calcetines', 'calcetín', 'cordones', 'plantilla', 'plantillas',
   't-shirt', 'hoodie', 'sweatshirt', 'jersey', 'shorts', 'leggings',
   'bolso', 'bolsos', 'mochila', 'mochilas', 'gorra', 'gorras', 'gafas',
-  'perfume', 'crema', 'reloj', 'relojes', 'cinturón'
+  'perfume', 'crema', 'reloj', 'relojes', 'cinturón', 'bermudas', 'vaqueros'
 ];
 
 const BRANDS = {
