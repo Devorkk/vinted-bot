@@ -22,7 +22,7 @@ http.createServer((req, res) => {
 // ─── TELEGRAM ─────────────────────────────────────────────────────────────────
 const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { polling: true });
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-
+let isScanning = false; // Llave de seguridad global
 // ─── MONGODB ──────────────────────────────────────────────────────────────────
 const ItemSchema = new mongoose.Schema({
   vintedId:    { type: String, required: true, unique: true },
@@ -243,45 +243,30 @@ async function scanCountryBrand(country, brandKey) {
  * Optimizada con esperas para Render Free.
  */
 async function runFullScan() {
-  const activeBrands = getActiveBrands(); // Esto es un Array: ['NIKE', 'JORDAN', etc]
-  const activeCountries = Object.keys(COUNTRIES).filter(c => COUNTRIES[c].active);
-
-  await log(`🔎 <b>Iniciando escaneo completo</b>\n📦 Marcas: ${activeBrands.join(', ')}\n🌍 Países: ${activeCountries.join(', ')}`);
-
-  let totalFound = 0, totalSaved = 0;
-  const todayKey = new Date().toISOString().slice(0, 10);
-
-  for (const country of activeCountries) {
-    // CAMBIO AQUÍ: 'bKey' es el elemento, 'activeBrands' es la lista
-    for (const bKey of activeBrands) { 
-      
-      const result = await scanCountryBrand(country, bKey);
-      
-      totalFound += result.found;
-      totalSaved += result.saved;
-
-      // Actualizar stats diarias
-      await DailyStats.findOneAndUpdate(
-        { date: todayKey },
-        {
-          $inc: {
-            totalScanned: result.found,
-            [`byCountry.${country}`]: result.saved,
-            [`byBrand.${bKey}`]: result.saved,
-          }
-        },
-        { upsert: true }
-      );
-
-      // Pausa entre marca y marca para que Render no se sature (15 seg)
-      console.log(`[Espera] 15s antes de la siguiente marca...`);
-      await sleep(15000);
-    }
-    // Pausa extra entre países
-    await sleep(20000);
+  if (isScanning) {
+    console.log("⚠️ Intento de escaneo bloqueado: Ya hay uno en curso.");
+    return;
   }
+  
+  isScanning = true; // Cerramos la llave
+  
+  try {
+    const activeBrands = getActiveBrands();
+    const activeCountries = Object.keys(COUNTRIES).filter(c => COUNTRIES[c].active);
 
-  await log(`📊 Escaneo completo. Vistos: <b>${totalFound}</b> | Nuevos: <b>${totalSaved}</b>`);
+    await log(`🔎 <b>Iniciando escaneo</b>\nMarcas: ${activeBrands.join(', ')}`);
+
+    for (const country of activeCountries) {
+      for (const bKey of activeBrands) {
+        await scanCountryBrand(country, bKey);
+        await sleep(15000); // Pausa para no saturar la CPU
+      }
+    }
+  } catch (error) {
+    console.error("Error en runFullScan:", error);
+  } finally {
+    isScanning = false; // IMPORTANTE: Siempre abrimos la llave al terminar
+  }
 }
 
 // ─── DETECCIÓN DE VENTAS ──────────────────────────────────────────────────────
@@ -637,6 +622,9 @@ ${topBrand.map((b, i) => `  ${i + 1}. ${b._id}: ${b.total}`).join('\n') || '  Si
 });
 
 bot.onText(/\/scan/, async (msg) => {
+  if (isScanning) {
+    return bot.sendMessage(msg.chat.id, '⏳ Ya hay un escaneo en marcha. Espera a que termine.');
+  }
   await bot.sendMessage(msg.chat.id, '🔎 Iniciando escaneo manual...');
   await runFullScan();
 });
