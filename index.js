@@ -243,7 +243,7 @@ async function scanCountryBrand(country, brandKey) {
  * Optimizada con esperas para Render Free.
  */
 async function runFullScan() {
-  const activeBrands = getActiveBrands();
+  const activeBrands = getActiveBrands(); // Esto es un Array: ['NIKE', 'JORDAN', etc]
   const activeCountries = Object.keys(COUNTRIES).filter(c => COUNTRIES[c].active);
 
   await log(`🔎 <b>Iniciando escaneo completo</b>\n📦 Marcas: ${activeBrands.join(', ')}\n🌍 Países: ${activeCountries.join(', ')}`);
@@ -252,35 +252,33 @@ async function runFullScan() {
   const todayKey = new Date().toISOString().slice(0, 10);
 
   for (const country of activeCountries) {
-    for (const brandKey of brandKey) { // Cambiado para iterar marcas una a una
+    // CAMBIO AQUÍ: 'bKey' es el elemento, 'activeBrands' es la lista
+    for (const bKey of activeBrands) { 
       
-      // Ejecutamos el escaneo de UNA combinación
-      const result = await scanCountryBrand(country, brandKey);
+      const result = await scanCountryBrand(country, bKey);
       
       totalFound += result.found;
       totalSaved += result.saved;
 
-      // Actualizar estadísticas en MongoDB
+      // Actualizar stats diarias
       await DailyStats.findOneAndUpdate(
         { date: todayKey },
         {
           $inc: {
             totalScanned: result.found,
             [`byCountry.${country}`]: result.saved,
-            [`byBrand.${brandKey}`]: result.saved,
+            [`byBrand.${bKey}`]: result.saved,
           }
         },
         { upsert: true }
       );
 
-      // PAUSA CRÍTICA: Esperamos entre 10 y 20 segundos entre marca y marca
-      // Esto evita que Render detecte un pico de CPU y apague el bot.
-      const waitTime = Math.floor(Math.random() * (20000 - 10000) + 10000);
-      console.log(`[Pausa] Esperando ${waitTime/1000}s para la próxima marca...`);
-      await sleep(waitTime);
+      // Pausa entre marca y marca para que Render no se sature (15 seg)
+      console.log(`[Espera] 15s antes de la siguiente marca...`);
+      await sleep(15000);
     }
-    // Pausa extra de 30 segundos al cambiar de país
-    await sleep(30000);
+    // Pausa extra entre países
+    await sleep(20000);
   }
 
   await log(`📊 Escaneo completo. Vistos: <b>${totalFound}</b> | Nuevos: <b>${totalSaved}</b>`);
@@ -334,10 +332,10 @@ async function checkItemStatus(item) {
 async function runWinnerCheck() {
   await log("🕵️ Revisando productos vendidos...");
 
+  // Solo revisamos items con más de 1h para evitar errores de Vinted
   const cutoff = new Date(Date.now() - 60 * 60 * 1000);
   
-  // REDUCIDO A 50: Es mejor revisar 50 cada 45 min de forma segura 
-  // que intentar 500 y que te baneen la IP.
+  // Lote de 50 para no saturar la RAM de Render
   const items = await Item.find({
     isSold: false,
     scannedAt: { $lt: cutoff }
@@ -347,18 +345,40 @@ async function runWinnerCheck() {
   const todayKey = new Date().toISOString().slice(0, 10);
 
   for (const item of items) {
-    // Aumentamos el delay entre checks de venta a 5 segundos mínimo
+    // Pausa de 5-8 seg entre cada producto para que no nos bloqueen la IP
     await randomDelay(5000, 8000); 
     
     const status = await checkItemStatus(item);
-    item.checkedAt = new Date(); // Marcamos que lo hemos revisado
+    item.checkedAt = new Date(); 
 
     if (status === 'sold') {
-      // ... resto de tu lógica de vendido ...
-      vendidos++;
+      const ms = Date.now() - item.scannedAt.getTime();
+      const hours = ms / 3600000;
+      
       item.isSold = true;
       item.soldAt = new Date();
-      // (Añade aquí tu lógica de notificar ganador)
+      item.hoursToSell = parseFloat(hours.toFixed(2));
+      item.score = calcScore(item.favs, hours, item.price);
+      
+      vendidos++;
+
+      // Actualizar estadísticas diarias
+      await DailyStats.findOneAndUpdate(
+        { date: todayKey },
+        {
+          $inc: {
+            totalSold: 1,
+            ...(hours < 24 ? { fastSellers: 1 } : {})
+          }
+        },
+        { upsert: true }
+      );
+
+      // NOTIFICAR SI ES GANADOR (Vendido en menos de 24h)
+      if (hours < 24 && !item.notified) {
+        await notifyWinner(item);
+        item.notified = true;
+      }
     }
     
     await item.save();
@@ -641,49 +661,46 @@ ${active.map(b => `  ✅ ${BRANDS[b]?.displayName || b}`).join('\n')}
   `.trim(), { parse_mode: 'HTML' });
 });
 
-// ─── ARRANQUE ─────────────────────────────────────────────────────────────────
+// --- CONFIGURACIÓN DE URL PARA RENDER ---
+// Cambia "tu-app.onrender.com" por el nombre real de tu servicio en Render
+const RENDER_EXTERNAL_URL = "https://vinted-bot-l3da.onrender.com"; 
 
-(async () => {
-  await log("🚀 <b>Vinted Sneaker Spy Online</b>\nMulti-país · Multi-marca · Modo Profesional");
-  await sleep(3000); // Espera a que MongoDB conecte
-
-  await runFullScan();
-  await runWinnerCheck();
-})();
-
-// Escaneo cada 8 minutos (balanceando velocidad vs detección de bot)
-setInterval(runFullScan, 8 * 60 * 1000);
-
-// Check de productos calientes cada 20 minutos
-setInterval(runHotCheck, 20 * 60 * 1000);
-
-// Revisión de vendidos cada 45 minutos
-setInterval(runWinnerCheck, 45 * 60 * 1000);
-
-// Resumen diario a las 9:00 AM
-setInterval(async () => {
-  const now = new Date();
-  if (now.getHours() === 9 && now.getMinutes() < 8) {
-    const ayer = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    const stats = await DailyStats.findOne({ date: ayer });
-    if (stats) {
-      await log(`
-📅 <b>Resumen de ayer (${ayer})</b>
-🔍 Escaneados: ${stats.totalScanned}
-💸 Vendidos: ${stats.totalSold}
-⚡ Ganadores (&lt;24h): ${stats.fastSellers}
-      `.trim(), true);
-    }
-  }
-}, 8 * 60 * 1000);
-
-// Auto-ping cada 5 minutos para evitar que Render se duerma
-const RENDER_EXTERNAL_URL = `https://vinted-bot-l3da.onrender.com`; // Cambia esto por tu URL real
-
+// --- AUTO-PING PARA EVITAR QUE EL BOT SE DUERMA ---
 setInterval(() => {
   http.get(RENDER_EXTERNAL_URL, (res) => {
     console.log(`[Self-Ping] Status: ${res.statusCode}`);
   }).on('error', (err) => {
     console.error(`[Self-Ping] Error: ${err.message}`);
   });
-}, 5 * 60 * 1000); // Cada 5 minutos
+}, 5 * 60 * 1000); // Cada 5 minutos envía un ping
+
+// --- ARRANQUE SEGURO ---
+(async () => {
+  try {
+    await log("🚀 <b>Vinted Sneaker Spy Online</b>");
+    
+    // Ejecución inicial
+    await runFullScan();
+    await runWinnerCheck();
+
+    // Intervalos programados
+    setInterval(async () => {
+      try {
+        await runFullScan();
+      } catch (err) {
+        console.error("Error en intervalo FullScan:", err);
+      }
+    }, 15 * 60 * 1000); // Cada 15 min (más seguro para Render)
+
+    setInterval(async () => {
+      try {
+        await runWinnerCheck();
+      } catch (err) {
+        console.error("Error en intervalo WinnerCheck:", err);
+      }
+    }, 30 * 60 * 1000); // Cada 30 min
+
+  } catch (err) {
+    console.error("Error crítico en el arranque:", err);
+  }
+})();
