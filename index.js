@@ -259,9 +259,8 @@ async function runFullScan() {
  */
 async function checkItemStatus(item) {
   const countryConfig = COUNTRIES[item.country] || COUNTRIES['ES'];
-  
-  // Usamos la ruta de la API que acabas de descubrir, que suele ser más permisiva
-  const apiUrl = `https://www.${countryConfig.domain}/api/v2/items/${item.vintedId}?content_source=other_user_items`;
+  // Usamos el endpoint de "detalles" que es más preciso
+  const apiUrl = `https://www.${countryConfig.domain}/api/v2/items/${item.vintedId}`;
 
   try {
     const res = await axios.get(apiUrl, {
@@ -271,25 +270,26 @@ async function checkItemStatus(item) {
 
     const vItem = res.data.item;
 
-    // LÓGICA BASADA EN TU JSON:
-    // Un item está "Vendido" para nosotros si:
-    // - is_visible es false (ya no está a la venta)
-    // - is_closed es true (venta finalizada)
-    // - is_reserved es true (aunque no sea venta final, ya no puedes comprarlo)
-    const isSold = !vItem.is_visible || vItem.is_closed || vItem.is_reserved;
+    // --- LÓGICA ANTIFALSOS ---
+    // Solo es vendido si la API nos responde con datos claros de cierre.
+    // Si is_visible es true, el item SIGUE ACTIVO.
+    if (vItem.is_visible === true && !vItem.is_closed && !vItem.is_sold) {
+      return 'active';
+    }
 
-    if (isSold) {
+    if (vItem.is_sold || vItem.is_closed || vItem.is_reserved || vItem.is_visible === false) {
       return 'sold';
     }
 
     return 'active';
   } catch (e) {
-    // Si da 404, es que el vendedor ha borrado el anuncio (confirmación de venta/borrado)
+    // IMPORTANTE: Si hay un error 404, es venta confirmada.
     if (e.response?.status === 404) return 'sold';
-    
-    // Si da 403, es que axios está siendo bloqueado. 
-    // En ese caso, la única solución es usar 'got-scraping' o rotar la Cookie.
-    return 'error';
+
+    // Si hay un error 403 (bloqueo) o 429 (límite), NO es vendido.
+    // Es un error de conexión. Devolvemos 'error' para que no lo marque como vendido.
+    console.log(`[!] Error de conexión en ${item.vintedId}: ${e.response?.status || e.message}`);
+    return 'error'; 
   }
 }
 
@@ -311,9 +311,15 @@ async function runWinnerCheck() {
 
   for (const item of items) {
     await randomDelay(800, 2000);
-    const status = await checkItemStatus(item);
+const status = await checkItemStatus(item);
 
+if (status === 'error') {
+    // Si hay error de conexión, actualizamos checkedAt para no insistir 
+    // infinitamente, pero NO lo marcamos como vendido.
     item.checkedAt = new Date();
+    await item.save();
+    continue; // Saltamos al siguiente item
+}
 
     if (status === 'sold') {
       const ms = Date.now() - item.scannedAt.getTime();
