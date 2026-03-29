@@ -2,25 +2,14 @@
 
 /**
  * ╔══════════════════════════════════════════════════════════════╗
- * ║              CONFIGURACIÓN CENTRAL v4                        ║
+ * ║              CONFIGURACIÓN CENTRAL v4.1                       ║
  * ╚══════════════════════════════════════════════════════════════╝
  */
 
-// ─── IDs DE CATÁLOGO REALES (extraídos del HAR de vinted.es) ─────────────────
-// Verificados directamente en la API de Vinted ES.
-// 1231 = Calzado Hombre (contiene: zapatillas, botas, zapatos vestir...)
-// 1242 = Zapatillas Mujer (subcategoría dentro de 1231 en algunos endpoints)
-// 16   = Calzado Mujer (categoría raíz mujer)
-// Para máxima cobertura usamos 1231 que incluye todas las subcategorías.
-
+// IDs raíz de Calzado Hombre (5) y Mujer (16) para Vinted Europa
 const CATALOG_IDS = {
-  shoes: [1231, 1242], // Solo calzado — hombre + mujer
+  shoes: [5, 16], 
 };
-
-// ─── MARCAS ───────────────────────────────────────────────────────────────────
-// searchTerms: términos de búsqueda en la API. El primero es el principal.
-// Se busca por término, no solo por ID de marca, para capturar también
-// a vendedores que ponen "Sin marca" pero escriben la marca en el título.
 
 const BRANDS = {
   ADIDAS: {
@@ -103,95 +92,17 @@ const BRANDS = {
   },
 };
 
-// ─── PAÍSES ───────────────────────────────────────────────────────────────────
-// active: false = país ignorado hasta que pongas su cookie en las env vars.
-// Para activar un país: pon su cookie → cambia active a true.
-
 const COUNTRIES = {
-  ES: {
-    domain:   'vinted.es',
-    lang:     'es-ES,es;q=0.9',
-    currency: 'EUR',
-    flag:     '🇪🇸',
-    active:   true,
-    cookie:   process.env.COOKIE_ES,
-    csrf:     process.env.CSRF_ES,
-  },
-  FR: {
-    domain:   'vinted.fr',
-    lang:     'fr-FR,fr;q=0.9',
-    currency: 'EUR',
-    flag:     '🇫🇷',
-    active:   false, // Activa cuando tengas COOKIE_FR
-    cookie:   process.env.COOKIE_FR,
-    csrf:     process.env.CSRF_FR,
-  },
-  IT: {
-    domain:   'vinted.it',
-    lang:     'it-IT,it;q=0.9',
-    currency: 'EUR',
-    flag:     '🇮🇹',
-    active:   false,
-    cookie:   process.env.COOKIE_IT,
-    csrf:     process.env.CSRF_IT,
-  },
-  PT: {
-    domain:   'vinted.pt',
-    lang:     'pt-PT,pt;q=0.9',
-    currency: 'EUR',
-    flag:     '🇵🇹',
-    active:   false,
-    cookie:   process.env.COOKIE_PT,
-    csrf:     process.env.CSRF_PT,
-  },
-  DE: {
-    domain:   'vinted.de',
-    lang:     'de-DE,de;q=0.9',
-    currency: 'EUR',
-    flag:     '🇩🇪',
-    active:   false,
-    cookie:   process.env.COOKIE_DE,
-    csrf:     process.env.CSRF_DE,
-  },
-  NL: {
-    domain:   'vinted.nl',
-    lang:     'nl-NL,nl;q=0.9',
-    currency: 'EUR',
-    flag:     '🇳🇱',
-    active:   false,
-    cookie:   process.env.COOKIE_NL,
-    csrf:     process.env.CSRF_NL,
-  },
-  BE: {
-    domain:   'vinted.be',
-    lang:     'fr-BE,fr;q=0.9',
-    currency: 'EUR',
-    flag:     '🇧🇪',
-    active:   false,
-    cookie:   process.env.COOKIE_BE,
-    csrf:     process.env.CSRF_BE,
-  },
-  PL: {
-    domain:   'vinted.pl',
-    lang:     'pl-PL,pl;q=0.9',
-    currency: 'PLN',
-    flag:     '🇵🇱',
-    active:   false,
-    cookie:   process.env.COOKIE_PL,
-    csrf:     process.env.CSRF_PL,
-  },
-  UK: {
-    domain:   'vinted.co.uk',
-    lang:     'en-GB,en;q=0.9',
-    currency: 'GBP',
-    flag:     '🇬🇧',
-    active:   false,
-    cookie:   process.env.COOKIE_UK,
-    csrf:     process.env.CSRF_UK,
-  },
+  ES: { domain: 'vinted.es', lang: 'es-ES,es;q=0.9', currency: 'EUR', flag: '🇪🇸', active: true, cookie: process.env.COOKIE_ES, csrf: process.env.CSRF_ES },
+  FR: { domain: 'vinted.fr', lang: 'fr-FR,fr;q=0.9', currency: 'EUR', flag: '🇫🇷', active: false, cookie: process.env.COOKIE_FR, csrf: process.env.CSRF_FR },
+  IT: { domain: 'vinted.it', lang: 'it-IT,it;q=0.9', currency: 'EUR', flag: '🇮🇹', active: false, cookie: process.env.COOKIE_IT, csrf: process.env.CSRF_IT },
+  PT: { domain: 'vinted.pt', lang: 'pt-PT,pt;q=0.9', currency: 'EUR', flag: '🇵🇹', active: false, cookie: process.env.COOKIE_PT, csrf: process.env.CSRF_PT },
+  DE: { domain: 'vinted.de', lang: 'de-DE,de;q=0.9', currency: 'EUR', flag: '🇩🇪', active: false, cookie: process.env.COOKIE_DE, csrf: process.env.CSRF_DE },
+  NL: { domain: 'vinted.nl', lang: 'nl-NL,nl;q=0.9', currency: 'EUR', flag: '🇳🇱', active: false, cookie: process.env.COOKIE_NL, csrf: process.env.CSRF_NL },
+  BE: { domain: 'vinted.be', lang: 'fr-BE,fr;q=0.9', currency: 'EUR', flag: '🇧🇪', active: false, cookie: process.env.COOKIE_BE, csrf: process.env.CSRF_BE },
+  PL: { domain: 'vinted.pl', lang: 'pl-PL,pl;q=0.9', currency: 'PLN', flag: '🇵🇱', active: false, cookie: process.env.COOKIE_PL, csrf: process.env.CSRF_PL },
+  UK: { domain: 'vinted.co.uk', lang: 'en-GB,en;q=0.9', currency: 'GBP', flag: '🇬🇧', active: false, cookie: process.env.COOKIE_UK, csrf: process.env.CSRF_UK },
 };
-
-// ─── ESTACIONALIDAD ───────────────────────────────────────────────────────────
 
 function getCurrentSeason() {
   const m = new Date().getMonth() + 1;
@@ -209,20 +120,9 @@ function getActiveBrands() {
   });
 }
 
-// ─── FILTROS DE PRECIO ────────────────────────────────────────────────────────
-
 const PRICE_FILTERS = {
   min: process.env.PRICE_MIN || null,
   max: process.env.PRICE_MAX || null,
 };
 
-// ─── EXPORTS ──────────────────────────────────────────────────────────────────
-
-module.exports = {
-  BRANDS,
-  COUNTRIES,
-  CATALOG_IDS,
-  getActiveBrands,
-  getCurrentSeason,
-  PRICE_FILTERS,
-};
+module.exports = { BRANDS, COUNTRIES, CATALOG_IDS, getActiveBrands, getCurrentSeason, PRICE_FILTERS };
