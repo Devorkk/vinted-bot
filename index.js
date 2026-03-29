@@ -20,7 +20,13 @@ http.createServer((req, res) => {
 }).listen(port, () => console.log(`[HTTP] Servidor activo en puerto ${port}`));
 
 // ─── TELEGRAM ─────────────────────────────────────────────────────────────────
-const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { polling: true });
+const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { 
+  polling: {
+    autoStart: true,
+    params: { timeout: 10 },
+    restartOnError: false
+  }
+});
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 
 // ─── MONGODB ──────────────────────────────────────────────────────────────────
