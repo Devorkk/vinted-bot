@@ -2,13 +2,12 @@
 
 /**
  * ╔══════════════════════════════════════════════════════════════╗
- * ║              CONFIGURACIÓN CENTRAL v4.1                       ║
+ * ║              CONFIGURACIÓN CENTRAL v5.0                       ║
  * ╚══════════════════════════════════════════════════════════════╝
  */
 
 const CATALOG_IDS = {
-  // IDs de Vinted: 1231 (Hombre > Zapatos), 16 (Mujer > Zapatos), 1242 (Zapatillas Mujer)
-  shoes: [1231, 16, 1242, 1238, 1241, 1240, 1239, 1237, 1236, 1235, 1234, 1233, 1232, 1231, 5, 237, 238, 239, 240, 241]
+  shoes: [1231, 16, 1242, 1238, 1241, 1240, 1239, 1237, 1236, 1235, 1234, 1233, 1232, 5, 237, 238, 239, 240, 241],
 };
 
 const NOT_SHOES_KEYWORDS = [
@@ -17,7 +16,7 @@ const NOT_SHOES_KEYWORDS = [
   'calcetines', 'calcetín', 'cordones', 'plantilla', 'plantillas',
   't-shirt', 'hoodie', 'sweatshirt', 'jersey', 'shorts', 'leggings',
   'bolso', 'bolsos', 'mochila', 'mochilas', 'gorra', 'gorras', 'gafas',
-  'perfume', 'crema', 'reloj', 'relojes', 'cinturón', 'bermudas', 'vaqueros'
+  'perfume', 'crema', 'reloj', 'relojes', 'cinturón', 'bermudas', 'vaqueros',
 ];
 
 const BRANDS = {
@@ -102,16 +101,16 @@ const BRANDS = {
 };
 
 const COUNTRIES = {
-  ES: { domain: 'vinted.es', lang: 'es-ES,es;q=0.9', currency: 'EUR', flag: '🇪🇸', active: true, cookie: process.env.COOKIE_ES, csrf: process.env.CSRF_ES },
-  FR: { domain: 'vinted.fr', lang: 'fr-FR,fr;q=0.9', currency: 'EUR', flag: '🇫🇷', active: false, cookie: process.env.COOKIE_FR, csrf: process.env.CSRF_FR },
-  IT: { domain: 'vinted.it', lang: 'it-IT,it;q=0.9', currency: 'EUR', flag: '🇮🇹', active: false, cookie: process.env.COOKIE_IT, csrf: process.env.CSRF_IT },
+  ES: { domain: 'vinted.es', lang: 'es-ES,es;q=0.9', currency: 'EUR', flag: '🇪🇸', active: true },
+  FR: { domain: 'vinted.fr', lang: 'fr-FR,fr;q=0.9', currency: 'EUR', flag: '🇫🇷', active: false },
+  IT: { domain: 'vinted.it', lang: 'it-IT,it;q=0.9', currency: 'EUR', flag: '🇮🇹', active: false },
 };
 
 function getCurrentSeason() {
   const m = new Date().getMonth() + 1;
-  if (m >= 3  && m <= 5)  return 'spring';
-  if (m >= 6  && m <= 8)  return 'summer';
-  if (m >= 9  && m <= 11) return 'fall';
+  if (m >= 3 && m <= 5)  return 'spring';
+  if (m >= 6 && m <= 8)  return 'summer';
+  if (m >= 9 && m <= 11) return 'fall';
   return 'winter';
 }
 
@@ -123,9 +122,10 @@ function getActiveBrands() {
   });
 }
 
+// null = sin límite de precio
 const PRICE_FILTERS = {
-  min: process.env.PRICE_MIN || null,
-  max: process.env.PRICE_MAX || null,
+  min: process.env.PRICE_MIN ? parseFloat(process.env.PRICE_MIN) : null,
+  max: process.env.PRICE_MAX ? parseFloat(process.env.PRICE_MAX) : null,
 };
 
 module.exports = {
