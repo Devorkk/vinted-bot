@@ -97,18 +97,27 @@ async function notifyPhoto(url, caption) {
 }
 
 // ─────────────────────────────────────────────
-//  MONGODB
+//  MONGODB (NUEVA ESTRUCTURA)
 // ─────────────────────────────────────────────
 const itemSchema = new mongoose.Schema({
-  vintedId:   { type: String, unique: true },
-  title:      String,
-  price:      Number,
-  url:        String,
-  brand:      String,
-  favourites: { type: Number, default: 0 },
-  createdAt:  { type: Date, default: Date.now },
+  vintedId:    { type: String, unique: true },
+  country:     { type: String, default: "ES" },
+  brand:       String,
+  title:       String,
+  price:       Number,
+  size:        String,
+  favs:        { type: Number, default: 0 }, // Antes favourites
+  url:         String,
+  condition:   { type: String, default: "No especificado" },
+  imageUrl:    String,
+  isSold:      { type: Boolean, default: false },
+  notified:    { type: Boolean, default: false },
+  hotNotified: { type: Boolean, default: false },
+  scannedAt:   { type: Date, default: Date.now }, // Antes createdAt
 });
-itemSchema.index({ createdAt: 1 }, { expireAfterSeconds: 604800 }); // TTL 7 días
+
+// Comentado para que no se borren a los 7 días automáticamente y puedas ver todo en Charts
+// itemSchema.index({ scannedAt: 1 }, { expireAfterSeconds: 604800 }); 
 
 const Item = mongoose.models.Item || mongoose.model('Item', itemSchema);
 
@@ -128,12 +137,6 @@ mongoose.connection.on('disconnected', () => {
 
 // ─────────────────────────────────────────────
 //  SESIÓN VINTED
-//
-//  Estrategia:
-//  1. COOKIE_ES en Render = cookie completa del navegador
-//  2. El access_token dura ~2h → se renueva con refresh_token automáticamente
-//  3. refresh_token dura ~7 días → cuando muere, se avisa 1 sola vez por Telegram
-//  4. cf_clearance y datadome viajan siempre en la cookie base
 // ─────────────────────────────────────────────
 const session = {
   cookie:       process.env.COOKIE_ES   || '',
@@ -214,7 +217,6 @@ async function renewAccessToken() {
   return false;
 }
 
-/** Avisa 1 sola vez cuando la sesión muere por completo */
 function handleSessionExpired() {
   if (state.sessionAlerted) return;
   state.sessionAlerted = true;
@@ -256,14 +258,15 @@ function buildHeaders() {
 }
 
 // ─────────────────────────────────────────────
-//  CARPETA TEST — logs diarios por fecha
-//  /test/YYYY-MM-DD/items.json
+//  CARPETA TEST — logs diarios por fecha DD-MM
 // ─────────────────────────────────────────────
 function getTodayDir() {
-  // Día nuevo a las 00:00 (hora local del servidor)
-  const now   = new Date();
-  const label = now.toISOString().slice(0, 10); // "2026-03-31"
-  const dir   = path.join(TEST_DIR, label);
+  const now = new Date();
+  const day = String(now.getDate()).padStart(2, '0');
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const label = `${day}-${month}`; // "31-03"
+  
+  const dir = path.join(TEST_DIR, label);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -275,17 +278,24 @@ function logItemToFile(apiItem, brandKey) {
     const existing = fs.existsSync(file)
       ? JSON.parse(fs.readFileSync(file, 'utf8'))
       : [];
+      
     existing.push({
-      id:        apiItem.id,
-      title:     apiItem.title,
-      brand:     brandKey,
-      price:     apiItem.price?.amount,
-      size:      apiItem.size_title,
-      favourites:apiItem.favourite_count ?? 0,
-      url:       `https://www.vinted.es${apiItem.path}`,
-      photo:     apiItem.photo?.url || null,
-      foundAt:   new Date().toISOString(),
+      vintedId:    String(apiItem.id),
+      country:     "ES",
+      brand:       brandKey,
+      title:       apiItem.title,
+      price:       apiItem.price?.amount,
+      size:        apiItem.size_title,
+      favs:        apiItem.favourite_count ?? 0,
+      url:         `https://www.vinted.es${apiItem.path}`,
+      condition:   apiItem.status || "Usado",
+      imageUrl:    apiItem.photo?.url || null,
+      isSold:      false,
+      notified:    false,
+      hotNotified: false,
+      scannedAt:   new Date().toISOString()
     });
+    
     fs.writeFileSync(file, JSON.stringify(existing, null, 2));
   } catch (e) {
     console.error('❌ logItemToFile:', e.message);
@@ -300,8 +310,8 @@ function cleanOldTestDirs() {
     for (const entry of fs.readdirSync(TEST_DIR)) {
       const full = path.join(TEST_DIR, entry);
       if (fs.statSync(full).isDirectory()) {
-        const date = new Date(entry).getTime();
-        if (!isNaN(date) && date < cutoff) {
+        const stats = fs.statSync(full);
+        if (stats.mtimeMs < cutoff) { // Ahora evalúa por fecha de modificación
           fs.rmSync(full, { recursive: true });
           console.log(`🗑️ Carpeta test antigua eliminada: ${entry}`);
         }
@@ -313,14 +323,14 @@ function cleanOldTestDirs() {
 }
 
 // ─────────────────────────────────────────────
-//  LIMPIEZA INTELIGENTE MONGODB
+//  LIMPIEZA INTELIGENTE MONGODB (Actualizado a favs y scannedAt)
 // ─────────────────────────────────────────────
 async function smartCleanup() {
   try {
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const result = await Item.deleteMany({
-      createdAt:  { $lt: cutoff },
-      favourites: { $lt: MIN_FAVOURITES },
+      scannedAt: { $lt: cutoff },
+      favs:      { $lt: MIN_FAVOURITES },
     });
     if (result.deletedCount > 0) {
       console.log(`🧹 Limpieza: ${result.deletedCount} items sin demanda eliminados`);
@@ -334,14 +344,14 @@ async function refreshFavourites() {
   try {
     await ensureToken();
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const items  = await Item.find({ createdAt: { $gt: cutoff } }).select('vintedId').lean();
+    const items  = await Item.find({ scannedAt: { $gt: cutoff } }).select('vintedId').lean();
     for (const item of items) {
       try {
         const res  = await axios.get(`https://www.vinted.es/api/v2/items/${item.vintedId}`, {
           headers: buildHeaders(), timeout: 8000,
         });
-        const favs = res.data?.item?.favourite_count ?? 0;
-        await Item.updateOne({ vintedId: item.vintedId }, { favourites: favs });
+        const favsCount = res.data?.item?.favourite_count ?? 0;
+        await Item.updateOne({ vintedId: item.vintedId }, { favs: favsCount });
         await sleep(400);
       } catch (_) {}
     }
@@ -352,7 +362,7 @@ async function refreshFavourites() {
 }
 
 // ─────────────────────────────────────────────
-//  ESCANEO
+//  ESCANEO (Actualizado para la nueva BD)
 // ─────────────────────────────────────────────
 async function scanBrand(brandKey) {
   const brand = BRANDS[brandKey];
@@ -378,19 +388,24 @@ async function scanBrand(brandKey) {
         const title = (apiItem.title || '').toLowerCase();
         if (NOT_SHOES_KEYWORDS.some(kw => title.includes(kw))) continue;
 
-        // Guardar en fichero de test diario siempre
+        // Guardar en fichero de test diario DD-MM
         logItemToFile(apiItem, brandKey);
 
         // Guardar en MongoDB si es nuevo
         const exists = await Item.findOne({ vintedId: String(apiItem.id) });
         if (!exists) {
           await Item.create({
-            vintedId:   String(apiItem.id),
-            title:      apiItem.title,
-            price:      parseFloat(apiItem.price?.amount ?? 0),
-            url:        `https://www.vinted.es${apiItem.path}`,
-            brand:      brandKey,
-            favourites: apiItem.favourite_count ?? 0,
+            vintedId:    String(apiItem.id),
+            country:     "ES",
+            brand:       brandKey,
+            title:       apiItem.title,
+            price:       parseFloat(apiItem.price?.amount ?? 0),
+            size:        apiItem.size_title,
+            favs:        apiItem.favourite_count ?? 0,
+            url:         `https://www.vinted.es${apiItem.path}`,
+            condition:   apiItem.status || "No especificado",
+            imageUrl:    apiItem.photo?.url || null,
+            scannedAt:   new Date()
           });
 
           // Enviar a Telegram SOLO si las alertas están activadas
@@ -451,7 +466,7 @@ async function runFullScan() {
 }
 
 // ─────────────────────────────────────────────
-//  COMANDOS TELEGRAM
+//  COMANDOS TELEGRAM (Todos restaurados)
 // ─────────────────────────────────────────────
 function registerCommands() {
 
@@ -483,42 +498,25 @@ function registerCommands() {
   // ── CONTROL ALERTAS ───────────────────────
   bot.onText(/\/activar/, (msg) => {
     state.alertsEnabled = true;
-    bot.sendMessage(msg.chat.id,
-      `▶️ <b>Alertas activadas</b>\nRecibirás notificaciones de nuevos zapatos.`,
-      { parse_mode: 'HTML' }
-    );
+    bot.sendMessage(msg.chat.id, `▶️ <b>Alertas activadas</b>\nRecibirás notificaciones de nuevos zapatos.`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/pausar/, (msg) => {
     state.alertsEnabled = false;
-    bot.sendMessage(msg.chat.id,
-      `⏸️ <b>Alertas pausadas</b>\nEl bot sigue escaneando pero no te enviará zapatos.\nUsa /activar para reanudar.`,
-      { parse_mode: 'HTML' }
-    );
+    bot.sendMessage(msg.chat.id, `⏸️ <b>Alertas pausadas</b>\nEl bot sigue escaneando pero no te enviará zapatos.\nUsa /activar para reanudar.`, { parse_mode: 'HTML' });
   });
 
   // ── CONTROL ESCANEO ───────────────────────
   let scanInterval = null;
 
   bot.onText(/\/detener/, (msg) => {
-    if (scanInterval) {
-      clearInterval(scanInterval);
-      scanInterval = null;
-    }
-    bot.sendMessage(msg.chat.id,
-      `⏹️ <b>Escaneos automáticos detenidos</b>\nUsa /reanudar para volver a activarlos.\n/scan sigue funcionando manualmente.`,
-      { parse_mode: 'HTML' }
-    );
+    if (scanInterval) { clearInterval(scanInterval); scanInterval = null; }
+    bot.sendMessage(msg.chat.id, `⏹️ <b>Escaneos automáticos detenidos</b>\nUsa /reanudar para volver a activarlos.\n/scan sigue funcionando manualmente.`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/reanudar/, (msg) => {
-    if (!scanInterval) {
-      scanInterval = setInterval(runFullScan, SCAN_INTERVAL);
-    }
-    bot.sendMessage(msg.chat.id,
-      `▶️ <b>Escaneos automáticos reanudados</b>\nCada 12 minutos.`,
-      { parse_mode: 'HTML' }
-    );
+    if (!scanInterval) { scanInterval = setInterval(runFullScan, SCAN_INTERVAL); }
+    bot.sendMessage(msg.chat.id, `▶️ <b>Escaneos automáticos reanudados</b>\nCada 12 minutos.`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/scan/, (msg) => {
@@ -546,7 +544,7 @@ function registerCommands() {
   // ── STATUS ────────────────────────────────
   bot.onText(/\/status/, async (msg) => {
     const total  = await Item.countDocuments();
-    const hoy    = await Item.countDocuments({ createdAt: { $gt: new Date(Date.now() - 86400000) } });
+    const hoy    = await Item.countDocuments({ scannedAt: { $gt: new Date(Date.now() - 86400000) } });
     const min    = PRICE_FILTERS.min ?? 'sin límite';
     const max    = PRICE_FILTERS.max ?? 'sin límite';
     bot.sendMessage(msg.chat.id,
@@ -593,10 +591,7 @@ function registerCommands() {
     await refreshFavourites();
     await smartCleanup();
     const total = await Item.countDocuments();
-    bot.sendMessage(msg.chat.id,
-      `✅ Limpieza completada\nItems en DB: <b>${total}</b>`,
-      { parse_mode: 'HTML' }
-    );
+    bot.sendMessage(msg.chat.id, `✅ Limpieza completada\nItems en DB: <b>${total}</b>`, { parse_mode: 'HTML' });
   });
 
   // ── DATOS HOY ─────────────────────────────
@@ -627,7 +622,7 @@ function registerCommands() {
     }
   });
 
-  // ── DÍAS DISPONIBLES ──────────────────────
+  // ── DÍAS DISPONIBLES (Actualizado para carpetas DD-MM) ──
   bot.onText(/\/dias/, (msg) => {
     try {
       if (!fs.existsSync(TEST_DIR)) {
@@ -635,10 +630,10 @@ function registerCommands() {
         return;
       }
       const dirs = fs.readdirSync(TEST_DIR)
-        .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .filter(d => /^\d{2}-\d{2}$/.test(d)) // Ahora busca formato DD-MM
         .sort()
         .reverse()
-        .slice(0, 14); // últimos 14 días
+        .slice(0, 14);
 
       if (!dirs.length) {
         bot.sendMessage(msg.chat.id, '📅 No hay carpetas de datos.');
@@ -647,16 +642,11 @@ function registerCommands() {
 
       const lines = dirs.map(d => {
         const f = path.join(TEST_DIR, d, 'items.json');
-        const n = fs.existsSync(f)
-          ? JSON.parse(fs.readFileSync(f, 'utf8')).length
-          : 0;
+        const n = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')).length : 0;
         return `  📅 ${d}: ${n} items`;
       }).join('\n');
 
-      bot.sendMessage(msg.chat.id,
-        `📅 <b>Datos por día (últimos 14):</b>\n${lines}`,
-        { parse_mode: 'HTML' }
-      );
+      bot.sendMessage(msg.chat.id, `📅 <b>Datos por día (últimos 14):</b>\n${lines}`, { parse_mode: 'HTML' });
     } catch (e) {
       bot.sendMessage(msg.chat.id, `❌ Error: ${e.message}`);
     }
@@ -667,42 +657,32 @@ function registerCommands() {
 //  ARRANQUE
 // ─────────────────────────────────────────────
 async function main() {
-  // Crear carpeta test si no existe
   if (!fs.existsSync(TEST_DIR)) fs.mkdirSync(TEST_DIR, { recursive: true });
 
   await connectDB();
   initBot();
 
-  // Inicializar sesión desde env
   if (!session.refreshToken) {
     session.refreshToken = getCookieVal('refresh_token_web') || '';
   }
   const initAccess = getCookieVal('access_token_web');
   if (initAccess) {
     session.accessToken = initAccess;
-    session.tokenExpiry = Date.now() + 90 * 60 * 1000; // asumir 90min hasta saber
+    session.tokenExpiry = Date.now() + 90 * 60 * 1000;
   }
 
-  // Primera renovación de token
   await renewAccessToken();
 
-  // ── Intervalos ────────────────────────────
-  // Escaneo cada 12 min
   setInterval(runFullScan, SCAN_INTERVAL);
-
-  // Forzar renovación de token cada 90 min
   setInterval(() => { session.tokenExpiry = 0; }, 90 * 60 * 1000);
-
-  // Favoritos + limpieza DB cada hora
+  
   setInterval(async () => {
     await refreshFavourites();
     await smartCleanup();
   }, CLEANUP_INTERVAL);
 
-  // Limpiar carpetas test antiguas una vez al día
   setInterval(cleanOldTestDirs, 24 * 60 * 60 * 1000);
 
-  // Notificar arranque
   await notify(
     `🚀 <b>Bot arrancado</b>\n` +
     `Alertas: ⏸️ pausadas (usa /activar para recibir zapatos)\n` +
